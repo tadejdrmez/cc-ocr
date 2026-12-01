@@ -509,6 +509,7 @@ def process_batch(
                 "languages": r.ocr.languages if r.ocr else None,
                 "confidence": r.ocr.confidence if r.ocr else None,
                 "words": r.ocr.words if r.ocr else 0,
+                "latin_search_words": r.ocr.search_twins if r.ocr else 0,
                 "ocr_attempts": r.ocr.attempts if r.ocr else [],
                 "optimiser": r.opt.steps,
                 "notes": r.notes,
