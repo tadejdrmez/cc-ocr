@@ -280,10 +280,11 @@ def process_batch(
     stage = out_dir / f".staging-{job_id}"
     stage.mkdir(parents=True, exist_ok=True)
     workdir = Path(tempfile.mkdtemp(prefix="ccocr-src-"))
-    # Reuse the scan's own pages (no re-encoding) unless the optimised image was asked for.
+    # Reuse the scan's own pages (no re-encoding) where the page keeps its original image:
+    # every page with 'original', the signed/stamped pages with 'mixed'.
     source_pdf = (
         source_as_pdf(batch, workdir, len(results))
-        if profile["optimiser"].get("pdf_image", "original") == "original" else None
+        if profile["optimiser"].get("pdf_image", "original") in ("original", "mixed") else None
     )
     try:
         for seq, doc in enumerate(plan.documents, start=1):
@@ -320,7 +321,8 @@ def process_batch(
             asm = [
                 # Pages without OCR (blank pages kept because drop_blank_pages is off) get no text layer.
                 AssemblyPage(image=r.pdf_image, dpi=r.opt.pdf_dpi, text_pdf=r.ocr.text_pdf if r.ocr else b"",
-                             source_pdf=source_pdf, source_index=r.source.index, rotation=r.rotation)
+                             source_pdf=source_pdf if r.opt.pdf_is_original else None,
+                             source_index=r.source.index, rotation=r.rotation)
                 for r in doc_pages
             ]
             if not any(r.ocr is not None for r in doc_pages):
@@ -341,6 +343,9 @@ def process_batch(
                 pdfa=pdfa, status=pdfa_status, pages=len(asm), batchPages=_page_ranges(doc.pages),
                 pageImage=profile["optimiser"]["pdf_image"], size=out_cfg.get("size", "original"),
                 rotated=",".join(str(r.source.index + 1) for r in doc_pages if r.rotation) or None,
+                # mixed: batch pages that kept the original scan (signature or stamp found)
+                originalScanPages=(_page_ranges([r.source.index for r in doc_pages if r.opt.pdf_is_original]) or "none")
+                if profile["optimiser"]["pdf_image"] == "mixed" else None,
             )]
             if want_xml:
                 doc_events.append(revlog.event(
@@ -511,6 +516,8 @@ def process_batch(
                 "words": r.ocr.words if r.ocr else 0,
                 "ocr_attempts": r.ocr.attempts if r.ocr else [],
                 "optimiser": r.opt.steps,
+                "page_image": "original" if r.opt.pdf_is_original else "black-and-white",
+                "marks": r.opt.marks,
                 "notes": r.notes,
             }
             for r in results

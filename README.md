@@ -240,6 +240,17 @@ ccocr process demo.tif --profile profiles/example.yaml --out out --tsa-dir ./tsa
   but not translated yet.
 - With `pdf_image: original`, skew is detected and reported but not corrected,
   so the text layer stays aligned with the unchanged scan.
+- Page image `pdf_image: mixed` ("Black and white, signed or stamped pages in
+  colour"): each page is checked for a handwritten signature or a stamp/seal
+  (`ccocr/marks.py`). Those pages keep the original scan (colour, not
+  straightened); all other pages get the cleaned black-and-white image.
+  `optimiser.keep_colour_for` picks the checks: `colour-ink` (stamps and
+  signatures in blue/red/other coloured ink) and `handwriting` (signatures and
+  stamps in black ink: large, thin-stroked ink shapes after table lines are
+  removed). Both are heuristics that lean towards keeping colour; a drawing or
+  line chart can count as handwriting. The job report gives, per page, the
+  image used and the marks found, and the revision log lists the pages that
+  kept the scan. Combine with `output.size: compact` to shrink the kept pages too.
 - File size: `output.size: original` (default) keeps the scan's own images
   (JPEG, CCITT G4, ...) as they are. `output.size: compact` decides per page:
   pages without real colour (paper tint, scanner noise and colour fringes do not

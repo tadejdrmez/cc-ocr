@@ -295,3 +295,19 @@ def test_job_report_shows_revision_log(client, tmp_path):
     r = client.get(f"/jobs/report?folder={fid}&file=scan.j1.job-report.json")
     assert r.status_code == 200
     assert "Revision log" in r.text and "Ana Novak" in r.text and "separation-confirmed" in r.text
+
+
+def test_page_image_black_and_white_except_signed_pages(client):
+    t = client.token
+    page = client.get("/profiles/incoming-mixed?tab=output").text
+    assert "colour if signed or stamped" in page
+    assert "Signatures and stamps in black ink" in page
+    form = {"csrf": t, "output.package": "single", "optimiser.pdf_image": "mixed",
+            "optimiser.keep_colour_for": ["colour-ink"], "output.size": "original", "output.jpeg_quality": "50",
+            "output.compact_dpi": "0", "output.metadata": ["xml"], "output.naming": "{doctype}_{batch}_{seq}",
+            "output.date_format": "%Y-%m-%d", "output.max_length": "120", "output.on_collision": "suffix"}
+    r = client.post("/profiles/incoming-mixed/section/output", data=form, follow_redirects=True)
+    assert "Saved in draft" in r.text
+    r = client.post("/profiles/incoming-mixed/section/output",
+                    data={k: v for k, v in form.items() if k != "optimiser.keep_colour_for"}, follow_redirects=True)
+    assert "choose at least one check" in r.text
