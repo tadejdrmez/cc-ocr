@@ -13,7 +13,8 @@ optimiser:
   dpi: 300
   min_dpi: 200
   blank_threshold: 0.004   # share of ink on the inner page area
-  pdf_image: original      # original (recommended, D2) | optimised
+  pdf_image: original      # original (recommended, D2) | optimised | mixed (b/w, signed or stamped pages kept)
+  keep_colour_for: [colour-ink, handwriting]   # mixed only: which marks keep the original scan
 
 ocr:
   osd: true                # per-page orientation and script detection

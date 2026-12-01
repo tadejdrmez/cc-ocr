@@ -98,8 +98,17 @@ SECTIONS: list[tuple[str, str, list[Field]]] = [
               "Original scan keeps colour and grey exactly as scanned (recommended for archiving). "
               "Black and white stores the cleaned, straightened black-and-white page that OCR reads: "
               "typically 5 to 10 times smaller, but stamps, signatures, logos and photos lose their colour "
-              "and faint marks can disappear. The archived scan always keeps full colour.",
-              [("original", "Original scan (colour)"), ("optimised", "Black and white (smallest file)")]),
+              "and faint marks can disappear. 'B&W, colour if signed or stamped' decides per page: "
+              "pages with a handwritten signature or a stamp/seal keep the original scan, all other pages "
+              "are black and white. The archived scan always keeps full colour.",
+              [("original", "Original scan (colour)"), ("optimised", "Black and white (smallest file)"),
+               ("mixed", "B&W, colour if signed or stamped")]),
+        Field("optimiser.keep_colour_for", "Signed or stamped pages: what keeps colour", "multi",
+              "Only used with 'B&W, colour if signed or stamped'. Coloured ink finds stamps, seals and "
+              "signatures in blue or other coloured ink. Black-ink handwriting also finds signatures and stamps in "
+              "black ink, but can mistake a drawing or chart for one. The job report says why each page kept colour.",
+              [("colour-ink", "Stamps and signatures in coloured ink"),
+               ("handwriting", "Signatures and stamps in black ink")]),
         Field("output.size", "File size", "select",
               "Original keeps the scan images exactly as scanned. Compact makes the smallest file: each page is checked "
               "for colour (stamps, signatures, logos); pages without colour are stored grey, pages with colour stay colour, "

@@ -31,7 +31,9 @@ DEFAULTS: dict[str, Any] = {
         "dpi": 300,
         "min_dpi": 200,
         "blank_threshold": 0.004,  # ink share of the inner page area
-        "pdf_image": "original",  # original | optimised
+        "pdf_image": "original",  # original | optimised | mixed
+        # mixed: which marks keep a page's original scan (colour-ink and/or handwriting)
+        "keep_colour_for": ["colour-ink", "handwriting"],
     },
     "ocr": {
         "osd": True,
@@ -129,8 +131,13 @@ def load_profile(source: str | Path | dict[str, Any] | None) -> Profile:
     raw = _merge(DEFAULTS, data)
 
     opt = raw["optimiser"]
-    if opt["pdf_image"] not in {"original", "optimised"}:
-        raise ProfileError("optimiser.pdf_image must be 'original' or 'optimised'")
+    if opt["pdf_image"] not in {"original", "optimised", "mixed"}:
+        raise ProfileError("optimiser.pdf_image must be 'original', 'optimised' or 'mixed'")
+    for c in opt["keep_colour_for"]:
+        if c not in {"colour-ink", "handwriting"}:
+            raise ProfileError(f"unknown optimiser.keep_colour_for check {c!r}")
+    if opt["pdf_image"] == "mixed" and not opt["keep_colour_for"]:
+        raise ProfileError("optimiser.keep_colour_for: choose at least one check for 'mixed' page images")
     if opt["binarise"] not in {"sauvola", "otsu", "none"}:
         raise ProfileError("optimiser.binarise must be sauvola, otsu or none")
     for m in raw["output"]["metadata"]:

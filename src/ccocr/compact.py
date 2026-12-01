@@ -51,14 +51,16 @@ class PageImageResult:
                 f"{self.before // 1024} KB -> {self.after // 1024} KB")
 
 
-def colour_area_mm2(img: Image.Image, dpi: float) -> float:
-    """Area in mm2 that carries real colour (0 for a grey image)."""
-    if img.mode not in ("RGB", "RGBA"):
-        return 0.0
+def colour_mask(img: Image.Image, dpi: float, max_dpi: float = 300.0, min_open: int = 3) -> tuple[np.ndarray, float]:
+    """Mask of pixels with real colour, and its resolution in pixels per mm.
+
+    Works at ``max_dpi`` at most. Paper tint and the 1-2 px colour fringes
+    scanners leave along black text are removed.
+    """
     a = np.asarray(img.convert("RGB"))
     scale = 1.0
-    if dpi > 300:  # work at 300 dpi at most
-        scale = 300.0 / dpi
+    if dpi > max_dpi:
+        scale = max_dpi / dpi
         a = cv2.resize(a, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     f = a.astype(np.float32)
     lum = f.sum(-1)
@@ -69,9 +71,16 @@ def colour_area_mm2(img: Image.Image, dpi: float) -> float:
     chroma = f.max(-1) - f.min(-1)
     mask = (chroma > CHROMA_THRESHOLD).astype(np.uint8)
     # thin colour fringes along black text are 1-2 px wide: opening removes them
-    k = max(3, int(round(3 * dpi * scale / 300.0)))
+    k = max(min_open, int(round(3 * dpi * scale / 300.0)))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
-    px_mm = dpi * scale / 25.4
+    return mask, dpi * scale / 25.4
+
+
+def colour_area_mm2(img: Image.Image, dpi: float) -> float:
+    """Area in mm2 that carries real colour (0 for a grey image)."""
+    if img.mode not in ("RGB", "RGBA"):
+        return 0.0
+    mask, px_mm = colour_mask(img, dpi)
     return float(mask.sum()) / (px_mm * px_mm)
 
 

@@ -90,6 +90,35 @@ def demo_batch(path: Path) -> list[int]:
     return [2, 1, 2]
 
 
+def signature(img: Image.Image, x: int, y: int, *, colour=0, width: int = 5, seed: int = 0) -> Image.Image:
+    """Draw a cursive-looking handwritten signature (about 60 x 20 mm at 300 dpi)."""
+    img = img.copy()
+    rnd = np.random.default_rng(seed)
+    t = np.linspace(0, 1, 600)
+    loops = 7 + int(rnd.integers(0, 3))
+    xs = x + 650 * t + 45 * np.sin(2 * np.pi * loops * t + 1.0)
+    ys = y + 110 * np.sin(2 * np.pi * loops * t) * (0.6 + 0.4 * np.sin(3 * t)) + 40 * np.sin(2 * np.pi * t)
+    d = ImageDraw.Draw(img)
+    d.line(list(zip(xs.tolist(), ys.tolist())), fill=colour, width=width, joint="curve")
+    d.line([(x + 40, y + 150), (x + 600, y + 125)], fill=colour, width=width)  # flourish under the name
+    return img
+
+
+def stamp(img: Image.Image, x: int, y: int, *, colour=0, size: int = 420) -> Image.Image:
+    """Draw a round stamp/seal: two rings with text between them and a centre word."""
+    img = img.copy()
+    d = ImageDraw.Draw(img)
+    d.ellipse((x, y, x + size, y + size), outline=colour, width=8)
+    d.ellipse((x + 50, y + 50, x + size - 50, y + size - 50), outline=colour, width=4)
+    f = ImageFont.truetype(FONT_B, 34)
+    c = size / 2
+    for i, ch in enumerate("CC D.O.O. * LJUBLJANA * "):
+        a = 2 * np.pi * i / 24
+        d.text((x + c + (c - 32) * np.sin(a) - 10, y + c - (c - 32) * np.cos(a) - 17), ch, font=f, fill=colour)
+    d.text((x + c - 70, y + c - 20), "ŽIG", font=ImageFont.truetype(FONT_B, 48), fill=colour)
+    return img
+
+
 if __name__ == "__main__":
     import sys
 
