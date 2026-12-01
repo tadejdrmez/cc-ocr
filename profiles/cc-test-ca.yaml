@@ -18,6 +18,8 @@ ocr:
   default: [slv, eng]
   latin: [slv, hrv, srp_latn, eng]
   cyrillic: [srp, srp_latn]
+  mixed_scripts: true      # every set also reads the other script (Latin page with a Cyrillic paragraph)
+  latin_search: latin      # off | latin: Latin search finds Cyrillic words ("Beograd" -> "Београд")
   output: auto
 
 split:

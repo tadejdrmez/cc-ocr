@@ -21,6 +21,8 @@ from typing import Any
 
 from PIL import Image
 
+from .scripts import add_search_layer, with_other_script, words_from_tsv
+
 
 class OcrError(RuntimeError):
     pass
@@ -48,6 +50,7 @@ class PageOcr:
     confidence: float
     languages: str
     text_pdf: bytes = field(repr=False)
+    search_twins: int = 0  # invisible Latin forms of Cyrillic words added for search (ocr.latin_search)
     attempts: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -131,7 +134,8 @@ def _parse_tsv(tsv: str, height_px: int, zone: float) -> tuple[str, str, str, in
     return "\n".join(text_lines), "\n".join(top_lines), "\n".join(bottom_lines), len(confs), round(mean, 1)
 
 
-def read_page(img: Image.Image, dpi: float, languages: list[str], zone: float = 0.25) -> PageOcr:
+def read_page(img: Image.Image, dpi: float, languages: list[str], zone: float = 0.25,
+              latin_search: str = "off") -> PageOcr:
     langs = "+".join(languages)
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "page.png"
@@ -152,10 +156,12 @@ def read_page(img: Image.Image, dpi: float, languages: list[str], zone: float = 
         tsv = (base.with_suffix(".tsv")).read_text(encoding="utf-8")
         pdf = (base.with_suffix(".pdf")).read_bytes()
     text, top, bottom, words, conf = _parse_tsv(tsv, img.height, zone)
-    return PageOcr(text=text, top=top, bottom=bottom, words=words, confidence=conf, languages=langs, text_pdf=pdf)
+    pdf, twins = add_search_layer(pdf, words_from_tsv(tsv), img.size, latin_search)
+    return PageOcr(text=text, top=top, bottom=bottom, words=words, confidence=conf, languages=langs, text_pdf=pdf,
+                   search_twins=twins)
 
 
-def language_set(script: str | None, ocr_cfg: dict[str, Any]) -> list[str]:
+def _base_set(script: str | None, ocr_cfg: dict[str, Any]) -> list[str]:
     if script == "Cyrillic" and ocr_cfg.get("cyrillic"):
         return list(ocr_cfg["cyrillic"])
     if script == "Latin" and ocr_cfg.get("latin"):
@@ -163,10 +169,26 @@ def language_set(script: str | None, ocr_cfg: dict[str, Any]) -> list[str]:
     return list(ocr_cfg.get("default") or ["eng"])
 
 
+def language_set(script: str | None, ocr_cfg: dict[str, Any]) -> list[str]:
+    """Languages for a page whose main script is ``script``.
+
+    OSD gives one script per page, but a page can mix both (a Latin letter with
+    a Cyrillic paragraph). With ``ocr.mixed_scripts`` (default on) a set without
+    any Cyrillic language gets the first one of the Cyrillic set, and the other
+    way round, so the minority script is read instead of turning into noise.
+    """
+    langs = _base_set(script, ocr_cfg)
+    if ocr_cfg.get("mixed_scripts", True):
+        other = list(ocr_cfg.get("cyrillic") or []) + list(ocr_cfg.get("latin") or [])
+        langs = with_other_script(langs, other)
+    return langs
+
+
 def ocr_page(img: Image.Image, dpi: float, script: str | None, ocr_cfg: dict[str, Any], zone: float) -> PageOcr:
     """OCR with the script's language set; retry with the default set if confidence is low."""
     primary = language_set(script, ocr_cfg)
-    result = read_page(img, dpi, primary, zone)
+    search = str(ocr_cfg.get("latin_search", "latin"))
+    result = read_page(img, dpi, primary, zone, search)
     attempts = [{"languages": result.languages, "confidence": result.confidence, "words": result.words}]
     threshold = float(ocr_cfg.get("min_confidence", 60))
     if result.words and result.confidence < threshold:
@@ -178,7 +200,7 @@ def ocr_page(img: Image.Image, dpi: float, script: str | None, ocr_cfg: dict[str
         if other not in (primary, default):
             alternatives.append(other)
         for alt in alternatives:
-            r2 = read_page(img, dpi, alt, zone)
+            r2 = read_page(img, dpi, alt, zone, search)
             attempts.append({"languages": r2.languages, "confidence": r2.confidence, "words": r2.words})
             if r2.confidence > result.confidence:
                 result = r2

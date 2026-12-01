@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from .rules import Rule, compile_rule
+from .scripts import LATIN_SEARCH_MODES
 
 DEFAULTS: dict[str, Any] = {
     "profile": "default",
@@ -38,6 +39,11 @@ DEFAULTS: dict[str, Any] = {
         "latin": ["slv", "hrv", "srp_latn", "eng"],
         "cyrillic": ["srp", "srp_latn"],
         "min_confidence": 60,
+        # Pages often mix both scripts: add a language of the other script to every set.
+        "mixed_scripts": True,
+        # Full-text search across scripts: Cyrillic words get an invisible Latin twin so a
+        # search typed in Latin finds them. off | latin
+        "latin_search": "latin",
         "output": "auto",  # auto = pdfa-3 for single-file output, pdfa-2 for sidecars
     },
     "split": {
@@ -139,6 +145,8 @@ def load_profile(source: str | Path | dict[str, Any] | None) -> Profile:
         raise ProfileError("output.compact_dpi must be 0 (keep) or between 100 and 600")
     if raw["output"]["package"] not in {"single", "sidecars"}:
         raise ProfileError("output.package must be 'single' or 'sidecars'")
+    if raw["ocr"]["latin_search"] not in LATIN_SEARCH_MODES:
+        raise ProfileError(f"ocr.latin_search must be one of {', '.join(LATIN_SEARCH_MODES)}")
     if raw["timestamp"]["mode"] not in {"openssl-local", "http", "none"}:
         raise ProfileError("timestamp.mode must be openssl-local, http or none")
     known = {"qr-separator", "blank-page", "text-rule", "fixed-count", "barcode"}
