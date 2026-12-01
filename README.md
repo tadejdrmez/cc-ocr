@@ -17,7 +17,8 @@ with it off wait for an operator to confirm the split.
 | Import | Polls `in/`; takes a file only when its size is stable for N polls and it can be opened, or when `<file>.done` exists. Duplicates (same SHA-256) are refused. Originals go unchanged to `archive/`. |
 | Optimise | Auto-levels, despeckle, Sauvola binarisation, border removal, DPI normalisation, skew detection, blank-page detection. The original scan stays the image in the PDF (default). |
 | Split proposals | QR separator sheets, blank pages, **text rules** (logical expressions on the page's OCR text), other barcodes, fixed page count. |
-| OCR | Per-page orientation and script detection; Latin pages read with `slv+hrv+srp_latn+eng`, Cyrillic with `srp+srp_latn` (configurable); low-confidence pages retried with the other set. |
+| OCR | Per-page orientation and script detection; Latin pages read with `slv+hrv+srp_latn+eng`, Cyrillic with `srp+srp_latn` (configurable); low-confidence pages retried with the other set. Pages may mix both scripts: every set also reads the other one (`ocr.mixed_scripts`, adds `srp` to Latin sets). |
+| Search | A search typed in Latin finds Latin and Cyrillic text: each Cyrillic word gets an invisible Serbian Latin twin in the text layer (`ocr.latin_search: latin`, default), so `Beograd` finds `Београд` and `Čačak` finds `Чачак`. The recognised text and the metadata stay as read. |
 | Output | **One file per document** by default: PDF/A-3 with the metadata XML embedded (`urn:cc:ocr:metadata:1`, XSD in `src/ccocr/schemas`) and a PAdES document timestamp (RFC 3161, `ETSI.RFC3161`) that Adobe Reader shows and verifies. Optional `package: sidecars` writes PDF/A-2 + `.xml` + `.manifest.xml` + `.tsr` instead. A JSON job report per batch goes to `out/_reports/`. |
 
 ```

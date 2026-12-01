@@ -66,6 +66,13 @@ SECTIONS: list[tuple[str, str, list[Field]]] = [
         Field("ocr.latin", "Language set for Latin pages", "langs"),
         Field("ocr.cyrillic", "Language set for Cyrillic pages", "langs", "Keep srp and srp_latn together for Serbian."),
         Field("ocr.default", "Default language set", "langs", "Used when a page has too little text to detect the script."),
+        Field("ocr.mixed_scripts", "Pages can mix Latin and Cyrillic", "bool",
+              "Every language set also reads the other script (adds srp or srp_latn), so a Cyrillic paragraph "
+              "on a Latin page is recognised. Slightly slower."),
+        Field("ocr.latin_search", "Search Cyrillic text in Latin", "select",
+              "Cyrillic words get an invisible Latin copy in the text layer, so searching 'Beograd' also finds 'Београд'.",
+              [("latin", "Yes (Beograd finds Београд)"),
+               ("off", "No")]),
         Field("ocr.min_confidence", "Minimum page confidence", "int",
               "Below this the page is re-run with the other set and flagged for review.", min=0, max=100),
         Field("ocr.output", "PDF/A level", "select", "",
@@ -155,6 +162,8 @@ def apply_form(profile: dict[str, Any], section: str, form: dict[str, Any], getl
         elif f.kind == "multi":
             value = list(getlist(name))
         else:
+            if f.kind == "select" and f.options and name not in form:
+                continue  # not on the submitted form (older page): keep the current value
             raw = str(form.get(name, "")).strip()
             if f.kind in ("int", "float", "percent"):
                 if raw == "":
