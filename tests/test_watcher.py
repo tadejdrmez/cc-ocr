@@ -245,7 +245,8 @@ def test_separation_screen_round_trip(tmp_path):
     # The operator keeps both invoices together, drops the blank page and the sheet,
     # and turns the last page upside down (to exercise re-reading a turned page).
     review.write_json(job / review.DECISION, {
-        "action": "confirm", "by": "ana", "at": "2026-11-25T10:00:00",
+        "action": "confirm", "by": "ana", "at": "2026-11-25T10:00:00+01:00", "role": "Operator", "name": "Ana Novak",
+        "auth": "local", "signed_in_at": "2026-11-25T09:55:00+01:00", "session": "s3ss10n",
         "documents": [{"pages": [0, 1, 2], "doctype": "INVOICE", "classification": "1.1"},
                       {"pages": [5, 6], "doctype": "CONTRACT", "classification": "4.2.1"}],
         "rotate": {"6": 180},
@@ -261,3 +262,29 @@ def test_separation_screen_round_trip(tmp_path):
     assert w.db.execute("SELECT status FROM batches").fetchone()[0] == "done"
     assert list((tmp_path / "archive").rglob("batch.tif"))
     assert any("by the operator" in n for p in report["pages"] if p["page"] == 7 for n in p["notes"])
+
+    # revision log: embedded (and covered by the timestamp) and copied to the job report
+    import pikepdf
+    from lxml import etree
+
+    from ccocr.output import MD_NS, schema
+
+    doc = report["documents"][0]
+    acts = [e["action"] for e in doc["revision_log"]]
+    assert acts == ["received", "analysed", "split-proposed", "held-for-separation", "separation-confirmed",
+                    "pages-reread", "document-assembled", "metadata-embedded"]  # this profile has no timestamp
+    assert doc["operators"] == ["ana"]
+    assert doc["revision_log"][0]["actor"] == {"type": "service", "id": "cc-ocr-watcher"}
+    with pikepdf.open(pdfs[0]) as pdf:
+        xml = next(iter(pdf.attachments.values())).get_file().read_bytes()
+    root = etree.fromstring(xml)
+    schema("cc-ocr-metadata-1.xsd").assertValid(root)
+    assert root.get("schemaVersion") == "1.1"
+    ns = {"m": MD_NS}
+    ev = root.xpath("m:revisionLog/m:event[@action='separation-confirmed']", namespaces=ns)[0]
+    who = ev.find("m:actor", ns)
+    assert (who.get("type"), who.get("id"), who.get("name"), who.get("role"), who.get("auth"), who.get("session")) == (
+        "user", "ana", "Ana Novak", "Operator", "local", "s3ss10n")
+    assert who.get("signedInAt") == "2026-11-25T09:55:00+01:00"
+    assert root.xpath("m:revisionLog/m:event/@action", namespaces=ns) == acts
+    assert "2 page(s) removed" in ev.findtext("m:detail", namespaces=ns)

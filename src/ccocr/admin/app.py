@@ -108,6 +108,11 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
     def actor(u: sqlite3.Row) -> tuple[str, str]:
         return u["login"], "+".join(ROLE_LABELS[r] for r in roles_of(u))
 
+    def signed_in(request: Request, u: sqlite3.Row) -> dict[str, str]:
+        """Who is signed in, for the revision log of the documents this user releases."""
+        return {"name": u["name"], "auth": request.session.get("auth", "local"),
+                "signed_in_at": request.session.get("signed_in", ""), "session": request.session.get("sid", "")}
+
     def flash(request: Request, msg: str, kind: str = "ok") -> None:
         request.session.setdefault("flash", []).append([kind, msg])
 
@@ -281,8 +286,12 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             return render(request, "login.html", {"error": "Wrong login or password.", "next": nxt}, 400)
         store.update_user(u["id"], failed=0, locked_until=None, last_login=now_iso())
         request.session.clear()
-        request.session.update(uid=u["id"], seen=int(time.time()), csrf=new_token())
-        store.audit(*actor(u), "Sign in", f"user {login}", new="local")
+        # session reference: written to the audit log here and into the revision log of every
+        # document this user confirms, so the two can be joined (eIDAS / conversion record)
+        sid = new_token()[:16]
+        request.session.update(uid=u["id"], seen=int(time.time()), csrf=new_token(), sid=sid, signed_in=now_iso(),
+                               auth="local")
+        store.audit(*actor(u), "Sign in", f"user {login}", new={"method": "local", "session": sid})
         return RedirectResponse(nxt, 303)
 
     @app.post("/logout")
@@ -450,7 +459,8 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             return RedirectResponse(f"/review/{quote(job)}", 303)
         removed = sorted(set(range(n)) - seen)
         login, role = actor(u)
-        decision = {"action": "confirm", "by": login, "role": role, "at": now_iso(), "documents": docs,
+        decision = {"action": "confirm", "by": login, "role": role, "at": now_iso(), **signed_in(request, u),
+                    "documents": docs,
                     "rotate": rotate, "removed": removed, "note": str(form.get("note", ""))[:500],
                     "proposed_documents": len(plan.get("documents") or [])}
         if not _write_decision(d, decision):
@@ -477,7 +487,8 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             return RedirectResponse(f"/review/{quote(job)}" if job_state(d)[0] == "ready" else "/review", 303)
         plan = job_state(d)[1]
         login, role = actor(u)
-        if not _write_decision(d, {"action": "reject", "by": login, "role": role, "at": now_iso(), "reason": reason}):
+        if not _write_decision(d, {"action": "reject", "by": login, "role": role, "at": now_iso(), **signed_in(request, u),
+                                   "reason": reason}):
             flash(request, "Someone else has already released this batch.", "warn")
             return RedirectResponse("/review", 303)
         store.audit(login, role, "Reject batch", f"batch {plan.get('batch_name')} (job {job})", reason=reason)
@@ -695,6 +706,7 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             flash(request, f"Not published: {e}", "bad")
             return RedirectResponse(f"/profiles/{quote(name)}", 303)
         store.audit(*actor(u), "Publish profile", f"profile {name} v{ver}", reason=str(form.get("comment", "")).strip())
+        store.export()  # again, now that the audit log names who published this version (revision log)
         flash(request, f"Published v{ver}. Watched folders using {name} pick it up within a minute.")
         return RedirectResponse(f"/profiles/{quote(name)}", 303)
 

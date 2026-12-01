@@ -37,6 +37,7 @@ import yaml
 
 from .ingest import SUPPORTED, sha256_file
 from . import review
+from . import revlog
 from .pipeline import process_batch
 from .profile import Profile, load_profile
 
@@ -277,6 +278,10 @@ class Watcher:
             )
             self.log(f"duplicate skipped: {shown} (job {row[0]})")
             return
+        svc = revlog.service("cc-ocr-watcher")
+        received = [revlog.event(revlog.RECEIVED, svc, f"batch {shown} picked up from watched folder "
+                                 f"{folder.name or folder.inbox}", file=shown, sha256=digest,
+                                 bytes=work.stat().st_size, folder=folder.name or str(folder.inbox), job=job_id)]
         split = folder.profile["split"]
         if split.get("proposals") and not split.get("auto_accept", False):
             # Split proposals must be confirmed by an operator (spec 3.2): the batch is analysed
@@ -286,12 +291,14 @@ class Watcher:
             while job_dir.exists():  # same file name twice in one second
                 job_dir, n = root / "review" / f"{job_id}-{n}", n + 1
             job_id = job_dir.name
+            received[0]["params"]["job"] = job_id
             job_dir.mkdir(parents=True)
             held = self._move(work, job_dir, path.name)
             try:
                 view = review.hold(job_dir, folder.profile, job_id=job_id, batch_name=path.name, sha256=digest,
                                    out_dir=folder.out / rel, reports_dir=folder.out / "_reports",
-                                   folder=folder.name or str(folder.inbox), rel=rel.as_posix(), log=self.log)
+                                   folder=folder.name or str(folder.inbox), rel=rel.as_posix(), log=self.log,
+                                   events=received, actor=svc)
             except Exception as e:  # noqa: BLE001
                 dest = self._move(held, root / "error", path.name)
                 dest.with_name(dest.name + ".error.txt").write_text(
@@ -306,7 +313,7 @@ class Watcher:
             return
         try:
             report = process_batch(work, folder.profile, folder.out / rel, job_id=job_id, batch_name=path.name,
-                                   reports_dir=folder.out / "_reports", log=self.log)
+                                   reports_dir=folder.out / "_reports", log=self.log, events=received, actor=svc)
         except Exception as e:  # noqa: BLE001
             n = self._failures.get(digest, 0) + 1
             self._failures[digest] = n

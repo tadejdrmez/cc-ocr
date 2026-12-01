@@ -33,10 +33,12 @@ from typing import Any
 
 from PIL import Image
 
+from . import revlog
 from .ingest import load_batch, sha256_file
 from .ocr import OsdResult, PageOcr, rotate_upright
 from .optimiser import optimise
-from .pipeline import Log, PageResult, _analyse_page, analyse_batch, process_batch, split_plan
+from .pipeline import (Log, PageResult, _analyse_page, analyse_batch, analysed_event, confirmed_event, process_batch,
+                       split_event, split_plan)
 from .profile import Profile, load_profile
 from .rules import PageContext
 from .separators import PageFacts, parse_payload
@@ -136,8 +138,12 @@ def _page_view(r: PageResult, profile: Profile) -> dict[str, Any]:
 
 
 def hold(job_dir: Path, profile: Profile, *, job_id: str, batch_name: str, sha256: str,
-         out_dir: Path, reports_dir: Path, folder: str, rel: str = "", log: Log = lambda m: None) -> dict[str, Any]:
-    """Analyse a batch in ``job_dir`` and write what the separation screen needs."""
+         out_dir: Path, reports_dir: Path, folder: str, rel: str = "", log: Log = lambda m: None,
+         events: list[dict[str, Any]] | None = None, actor: dict[str, str] | None = None) -> dict[str, Any]:
+    """Analyse a batch in ``job_dir`` and write what the separation screen needs.
+
+    The revision log so far (``events`` plus analysis, proposals and "held") is kept in
+    ``plan.json`` and continues on release."""
     batch = batch_file(job_dir)
     if batch is None:
         raise FileNotFoundError(f"no batch file in {job_dir}")
@@ -149,8 +155,12 @@ def hold(job_dir: Path, profile: Profile, *, job_id: str, batch_name: str, sha25
     }
     write_json(job_dir / PLAN, {**base, "status": "analysing"})
     try:
+        svc = actor or revlog.service()
         results = analyse_batch(batch, profile, job_id=job_id, log=log)
         plan = split_plan(results, profile, auto=False)
+        events = [*(events or []), analysed_event(results, svc), split_event(plan, profile, svc),
+                  revlog.event(revlog.HELD, svc, "waiting for an operator on the separation screen "
+                               f"(automatic acceptance is off in profile {profile.name})")]
         _thumbs(results, job_dir / "thumbs")
         write_json(job_dir / STATE, [_page_state(r) for r in results])
     except Exception as e:  # noqa: BLE001
@@ -165,6 +175,8 @@ def hold(job_dir: Path, profile: Profile, *, job_id: str, batch_name: str, sha25
                        "review_flags": d.review_flags, "started_by": d.started_by} for d in plan.documents],
         "removed_pages": plan.removed_pages,
         "document_types": list(profile.raw.get("document_types") or []),
+        "events": events,
+        "actor": svc,
     }
     write_json(job_dir / PLAN, view)
     return view
@@ -198,6 +210,10 @@ def release(job_dir: Path, decision: dict[str, Any], *, workers: int | None = No
     if len(pages) != len(states):
         raise ValueError(f"batch has {len(pages)} pages, the analysis had {len(states)}")
     turn = {int(k): int(v) % 360 for k, v in (decision.get("rotate") or {}).items() if int(v) % 360}
+    svc = plan.get("actor") or revlog.service()
+    kept = sum(len(d.get("pages") or []) for d in decision.get("documents") or [])
+    n_docs = sum(1 for d in decision.get("documents") or [] if d.get("pages"))
+    events = [*(plan.get("events") or []), confirmed_event(decision, n_docs, len(states) - kept)]
     results = []
     for st, sp in zip(states, pages):
         if sp.index in turn:
@@ -209,6 +225,10 @@ def release(job_dir: Path, decision: dict[str, Any], *, workers: int | None = No
         batch, profile, Path(plan["out_dir"]), job_id=plan["job_id"], batch_name=plan["batch_name"],
         workers=workers, confirmed_by=str(decision.get("by") or "operator"), reports_dir=Path(plan["reports_dir"]),
         results=results, decision=decision, log=log,
+        events=events + ([revlog.event(
+            revlog.PAGES_REREAD, svc, "pages turned by the operator were read again (OCR)",
+            pages=",".join(str(i + 1) for i in sorted(turn)), by=decision.get("by"))] if turn else []),
+        actor=svc,
     )
 
 

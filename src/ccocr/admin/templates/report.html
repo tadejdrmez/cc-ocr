@@ -13,5 +13,17 @@
   {% if rep.split %}<tr><td>{{ _("Split") }}</td><td>{{ rep.split.proposals|length }} {{ _("proposal(s)") }} · {{ _("auto-accepted") if rep.split.auto_accepted else _("confirmed by operator") }}</td></tr>{% endif %}
   {% if rep.warnings %}<tr><td>{{ _("Warnings") }}</td><td>{% for w in rep.warnings %}<div class="pill warn">{{ w }}</div> {% endfor %}</td></tr>{% endif %}
 </table></div></div>
+{% for d in rep.documents if d.revision_log %}
+<div class="card"><div class="hd">{{ _("Revision log") }} · <span class="mono">{{ d.file }}</span>
+  {% if d.operators %}<span class="muted">· {{ _("operator") }}: {{ d.operators|join(", ") }}</span>{% else %}<span class="muted">· {{ _("no operator (automatic)") }}</span>{% endif %}</div>
+<div class="scroll"><table class="t">
+  <tr><th>#</th><th>{{ _("Time") }}</th><th>{{ _("Step") }}</th><th>{{ _("By") }}</th><th>{{ _("Detail") }}</th></tr>
+  {% for e in d.revision_log %}<tr>
+    <td>{{ loop.index }}</td><td class="mono">{{ e.at }}</td><td>{{ e.action }}</td>
+    <td>{% if e.actor.type == "user" %}<b>{{ e.actor.id }}</b>{% if e.actor.name %} ({{ e.actor.name }}){% endif %}<div class="muted">{{ e.actor.role }} · {{ e.actor.auth }}{% if e.actor.signedInAt %} · {{ _("signed in") }} {{ e.actor.signedInAt }}{% endif %}</div>{% else %}<span class="muted">{{ e.actor.id }}</span>{% endif %}</td>
+    <td>{{ e.detail }}{% if e.params %}<div class="muted mono">{% for k, v in e.params.items() %}{{ k }}={{ v }} {% endfor %}</div>{% endif %}</td>
+  </tr>{% endfor %}
+</table></div></div>
+{% endfor %}
 <div class="card"><div class="hd">{{ _("Full report (JSON)") }}</div><div class="bd"><pre class="code">{{ raw }}</pre></div></div>
 {% endblock %}

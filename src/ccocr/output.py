@@ -60,11 +60,14 @@ class SidecarInput:
     image: str
     pdfa: str
     mean_confidence: float | None
+    revision_log: list[dict[str, Any]] | None = None
+    profile_version: str = ""
+    profile_published_by: str = ""
 
 
 def build_sidecar(s: SidecarInput) -> bytes:
     q = lambda t: f"{{{MD_NS}}}{t}"  # noqa: E731
-    root = etree.Element(q("document"), nsmap={"ccocr": MD_NS}, schemaVersion="1.0")
+    root = etree.Element(q("document"), nsmap={"ccocr": MD_NS}, schemaVersion="1.1" if s.revision_log else "1.0")
     f_el = etree.SubElement(root, q("file"), name=s.pdf_name, pages=str(s.page_count))
     if s.pdf_sha256:
         f_el.set("sha256", s.pdf_sha256)
@@ -89,6 +92,19 @@ def build_sidecar(s: SidecarInput) -> bytes:
     )
     if s.mean_confidence is not None:
         proc.set("meanConfidence", f"{s.mean_confidence:.1f}")
+    if s.revision_log:
+        log = etree.SubElement(root, q("revisionLog"))
+        if s.profile_version:
+            log.set("profileVersion", s.profile_version)
+        if s.profile_published_by:
+            log.set("profilePublishedBy", s.profile_published_by)
+        for n, ev in enumerate(s.revision_log, start=1):
+            e = etree.SubElement(log, q("event"), seq=str(n), at=ev["at"], action=ev["action"])
+            etree.SubElement(e, q("actor"), {k: str(v) for k, v in ev["actor"].items() if v})
+            if ev.get("detail"):
+                etree.SubElement(e, q("detail")).text = ev["detail"]
+            for k, v in (ev.get("params") or {}).items():
+                etree.SubElement(e, q("param"), name=k).text = str(v)
     schema("cc-ocr-metadata-1.xsd").assertValid(root)
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", pretty_print=True)
 

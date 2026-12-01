@@ -424,6 +424,13 @@ class Store:
             "required": bool(trust["required"]), "timeout": trust["timeout"],
         })
         data["config_version"] = row["version"]
+        # who published this version (from the audit log): named in every document's revision
+        # log, because with automatic split acceptance that person authorised unattended processing
+        pub = self.db.execute(
+            "SELECT user FROM audit WHERE action = 'Publish profile' AND object = ? ORDER BY id DESC LIMIT 1",
+            (f"profile {name} v{row['version']}",)).fetchone()
+        if pub:
+            data["config_published_by"] = pub[0]
         return data
 
     def export(self) -> Path:

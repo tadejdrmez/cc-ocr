@@ -15,6 +15,7 @@ def _log(msg: str) -> None:
 
 
 def cmd_process(a: argparse.Namespace) -> int:
+    from . import revlog
     from .pipeline import process_batch
     from .profile import load_profile
 
@@ -23,7 +24,7 @@ def cmd_process(a: argparse.Namespace) -> int:
         profile.raw["timestamp"]["openssl_dir"] = a.tsa_dir
     rc = 0
     for f in a.files:
-        report = process_batch(Path(f), profile, Path(a.out), workers=a.workers, log=_log)
+        report = process_batch(Path(f), profile, Path(a.out), workers=a.workers, log=_log, actor=revlog.cli_service())
         review = [d for d in report["documents"] if d["review_flags"]]
         _log(f"{Path(f).name}: {len(report['documents'])} document(s), {len(review)} need review; report {report['report_file']}")
         if report["warnings"]:

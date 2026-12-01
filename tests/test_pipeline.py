@@ -203,3 +203,25 @@ def test_blank_pages_kept_when_drop_is_off(tmp_path):
         process_batch(src, prof, out)
         (pdf,) = out.glob("*.pdf")
         assert len(pdfium.PdfDocument(str(pdf))) == expected
+
+
+def test_revision_log_without_operator(single):
+    """Automatic acceptance: no person in the log; the service and the profile are named."""
+    import pikepdf
+    from lxml import etree
+
+    from ccocr.output import MD_NS
+
+    d, report = single
+    doc = report["documents"][0]
+    assert doc["operators"] == []
+    assert all(e["actor"]["type"] == "service" for e in doc["revision_log"])
+    auto = next(e for e in doc["revision_log"] if e["action"] == "split-auto-accepted")
+    assert "no operator" in auto["detail"]
+    assert doc["revision_log"][-1]["action"] == "timestamp-applied"
+    assert doc["revision_log"][-1]["params"]["verified"] == "true"
+    with pikepdf.open(d / "out" / doc["file"]) as pdf:
+        root = etree.fromstring(pdf.attachments[doc["file"].replace(".pdf", ".xml")].get_file().read_bytes())
+    acts = root.xpath("m:revisionLog/m:event/@action", namespaces={"m": MD_NS})
+    assert acts == ["received", "analysed", "split-proposed", "split-auto-accepted", "document-assembled",
+                    "metadata-embedded", "timestamp-requested"]

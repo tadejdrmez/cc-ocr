@@ -35,6 +35,30 @@ With `output.package: sidecars` each document is instead four files:
 Downstream systems can read the embedded XML with any PDF library, or with
 `ccocr extract-xml file.pdf`.
 
+### Revision log (who and what produced the document)
+
+Each document's metadata XML (schema 1.1) ends with a `<revisionLog>`: every
+processing step in order, with its time and who did it. It is written before
+the timestamp, so the PAdES document timestamp (or, in sidecar mode, the
+manifest timestamp) covers it; changing one character of the log breaks the
+timestamp. Steps: `received`, `analysed` (optimise, codes, OCR, with engine
+versions), `split-proposed`, `held-for-separation`, `separation-confirmed`
+or `split-auto-accepted`, `pages-reread`, `document-assembled`,
+`metadata-embedded`, `timestamp-requested`.
+
+- **Signed-in user.** When an operator confirms the separation in the console,
+  the log names the person: login, display name, role, sign-in method
+  (`local`; `ldap` in version 2), sign-in time and a session reference. The
+  same session reference is in the console audit log entry "Sign in".
+- **No operator.** Batches from a watched folder whose profile accepts splits
+  automatically have no signed-in user. The log then names the CC OCR service
+  (`cc-ocr-watcher`, or `cc-ocr-cli` with the OS account) and says that no
+  operator confirmed the batch, together with the profile version and who
+  published it, since that person authorised unattended processing.
+- **Server-side copy.** The job report (`out/_reports/`) keeps each document's
+  log plus `timestamp-applied` (genTime, serial, TSA, verified), which cannot
+  be inside the data it timestamps. The console shows it on the job report page.
+
 ## Run with Docker
 
 ### Windows PC (Docker Desktop with WSL2)

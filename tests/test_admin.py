@@ -85,6 +85,7 @@ def test_draft_publish_cycle_and_audit(client):
     client.post("/profiles/incoming-mixed/publish", data={"csrf": t, "comment": "x"})
     live = yaml.safe_load(exported.read_text())
     assert live["ocr"]["min_confidence"] == 70 and live["ocr"]["latin"] == ["slv", "eng"] and live["config_version"] == 2
+    assert live["config_published_by"] == "tadej"  # named in each document's revision log
     audit = client.get("/audit.csv").text
     assert "Edit profile draft" in audit and "Publish profile" in audit
 
@@ -218,6 +219,10 @@ def test_operator_confirms_changed_split(client):
     assert "1 document(s) released" in r.text
     dec = json.loads((d / "decision.json").read_text())
     assert dec["by"] == "ana" and dec["removed"] == [3] and dec["rotate"] == {"1": 90}
+    # who was signed in goes into the revision log; the session joins it to the audit "Sign in"
+    assert dec["name"] == "Ana" and dec["auth"] == "local" and dec["signed_in_at"] and dec["session"]
+    sign_in = c.app.state.store.audit_rows(user="ana", action="Sign in")[0]
+    assert json.loads(sign_in["new"])["session"] == dec["session"]
     assert dec["documents"][0]["doctype"] == "contract"
     # second release is refused, and the audit log has the change
     r = c.post(f"/review/{d.name}/confirm", data={"csrf": c.token, "layout": json.dumps(layout)}, follow_redirects=True)
@@ -269,3 +274,24 @@ def test_separation_opens_jobs_named_after_any_file(client):
     for bad in ("..", "..%2Felsewhere", "%2E%2E"):
         r = c.get(f"/review/{bad}", follow_redirects=True)
         assert r.url.path in ("/review", "/") or r.status_code == 404
+
+
+def test_job_report_shows_revision_log(client, tmp_path):
+    import json
+
+    from ccocr import revlog
+
+    store = client.app.state.store
+    out = tmp_path / "rep-out"
+    (out / "_reports").mkdir(parents=True)
+    fid = store.save_folder({"name": "R", "in": str(tmp_path / "rep-in"), "out": str(out), "profile": ""})
+    log = [revlog.event("received", revlog.service("cc-ocr-watcher"), "batch scan.pdf"),
+           revlog.event("separation-confirmed", revlog.user("ana", name="Ana Novak", role="Operator",
+                                                             signed_in_at="2026-12-01T10:00:00+01:00"), "2 document(s)")]
+    rep = {"job_id": "j1", "profile": "p", "started": "a", "finished": "b",
+           "documents": [{"file": "inv_001.pdf", "batch_pages": "1-2", "metadata": {"doctype": "inv"}, "review_flags": [],
+                          "revision_log": log, "operators": ["ana"]}]}
+    (out / "_reports" / "scan.j1.job-report.json").write_text(json.dumps(rep))
+    r = client.get(f"/jobs/report?folder={fid}&file=scan.j1.job-report.json")
+    assert r.status_code == 200
+    assert "Revision log" in r.text and "Ana Novak" in r.text and "separation-confirmed" in r.text

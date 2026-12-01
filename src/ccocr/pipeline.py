@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__
+from . import __version__, revlog
 from .assemble import AssemblyPage, PdfaWarning, build_pdf, ocrmypdf_version, source_as_pdf
 from .ingest import SourcePage, load_batch, sha256_file
 from .naming import NamingError, build_name, unique_path
@@ -164,6 +164,39 @@ def apply_decision(plan: SplitPlan, decision: dict[str, Any], n_pages: int) -> S
     return SplitPlan(proposals=proposals, documents=docs, removed_pages=removed)
 
 
+def analysed_event(results: list[PageResult], actor: dict[str, str], at: str | None = None) -> dict[str, Any]:
+    ocrd = [r for r in results if r.ocr]
+    return revlog.event(
+        revlog.ANALYSED, actor,
+        f"{len(results)} page(s) optimised and read; {len(ocrd)} OCR'd", at=at,
+        pages=len(results), ocrPages=len(ocrd), blank=sum(1 for r in results if r.opt.is_blank),
+        separators=sum(1 for r in results if r.facts.separator is not None),
+        rotated=",".join(str(r.source.index + 1) for r in results if r.rotation) or None,
+        engine=f"CC OCR {__version__}; optimiser {OPTIMISER_VERSION}; {tesseract_version()}",
+    )
+
+
+def split_event(plan: SplitPlan, profile: Profile, actor: dict[str, str]) -> dict[str, Any]:
+    return revlog.event(
+        revlog.SPLIT_PROPOSED, actor,
+        f"{len(plan.documents)} document(s) proposed from {len(plan.proposals)} split proposal(s)",
+        documents=len(plan.documents), proposals=len(plan.proposals), removedPages=len(plan.removed_pages),
+        profile=profile.name, profileVersion=profile.raw.get("config_version"),
+    )
+
+
+def confirmed_event(decision: dict[str, Any], n_docs: int, n_removed: int) -> dict[str, Any]:
+    rotated = ",".join(str(int(k) + 1) for k in sorted((decision.get("rotate") or {}), key=int))
+    detail = f"separation confirmed on the separation screen: {n_docs} document(s)"
+    if n_removed:
+        detail += f", {n_removed} page(s) removed"
+    return revlog.event(
+        revlog.CONFIRMED, revlog.user_from_decision(decision), detail, at=decision.get("at") or None,
+        documents=n_docs, proposedDocuments=decision.get("proposed_documents"), removedPages=n_removed,
+        rotatedPages=rotated or None, note=decision.get("note"),
+    )
+
+
 def process_batch(
     batch: Path,
     profile: Profile,
@@ -176,22 +209,47 @@ def process_batch(
     reports_dir: Path | None = None,
     results: list[PageResult] | None = None,
     decision: dict[str, Any] | None = None,
+    events: list[dict[str, Any]] | None = None,
+    actor: dict[str, str] | None = None,
     log: Log = lambda m: None,
 ) -> dict[str, Any]:
     """Process one batch. ``results`` (from :func:`analyse_batch`) skips the analysis;
-    ``decision`` (from the operator separation screen) replaces the automatic split."""
+    ``decision`` (from the operator separation screen) replaces the automatic split.
+
+    ``events`` are revision-log entries recorded before this call (batch received, analysis
+    and operator steps of a held batch); ``actor`` is the CC OCR service running the job.
+    Each document's metadata XML carries the whole log (see ``revlog.py``)."""
     started = datetime.now(timezone.utc).astimezone()
     job_id = job_id or started.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     out_dir.mkdir(parents=True, exist_ok=True)
     batch_name = batch_name or batch.name
     batch_stem = Path(batch_name).stem
     batch_sha = sha256_file(batch)
+    svc = actor or revlog.service()
+    events = list(events or [])
+    if not any(e["action"] == revlog.RECEIVED for e in events):
+        events.append(revlog.event(revlog.RECEIVED, svc, f"batch {batch_name}", at=started.isoformat(timespec="seconds"),
+                                   file=batch_name, sha256=batch_sha, bytes=batch.stat().st_size, job=job_id))
     if results is None:
         results = analyse_batch(batch, profile, workers=workers, job_id=job_id, log=log)
+        events.append(analysed_event(results, svc))
 
     plan = split_plan(results, profile, auto=confirmed_by is None)
+    if not any(e["action"] == revlog.SPLIT_PROPOSED for e in events):
+        events.append(split_event(plan, profile, svc))
     if decision is not None:
         plan = apply_decision(plan, decision, len(results))
+        if not any(e["action"] == revlog.CONFIRMED for e in events):
+            events.append(confirmed_event(decision, len(plan.documents), len(plan.removed_pages)))
+    elif confirmed_by is not None:
+        events.append(revlog.event(revlog.CONFIRMED, revlog.user(confirmed_by), "separation confirmed"))
+    else:
+        pv = profile.raw.get("config_version")
+        events.append(revlog.event(
+            revlog.AUTO_ACCEPTED, svc,
+            f"split accepted automatically as allowed by profile {profile.name}"
+            + (f" v{pv}" if pv else "") + "; no operator confirmed this batch",
+            profile=profile.name, profileVersion=pv, profilePublishedBy=profile.raw.get("config_published_by")))
     log(f"[{job_id}] {len(plan.documents)} document(s) from {len(plan.proposals)} split proposal(s)")
 
     versions = {
@@ -278,6 +336,23 @@ def process_batch(
             except PdfaWarning as w:
                 pdfa_status = "written; PDF/A validity not confirmed"
                 flags.append(f"PDF/A conversion warning: {w}")
+            doc_events = [revlog.event(
+                revlog.ASSEMBLED, svc, f"searchable {pdfa.upper()} with {len(asm)} page(s) from batch pages {_page_ranges(doc.pages)}",
+                pdfa=pdfa, status=pdfa_status, pages=len(asm), batchPages=_page_ranges(doc.pages),
+                pageImage=profile["optimiser"]["pdf_image"], size=out_cfg.get("size", "original"),
+                rotated=",".join(str(r.source.index + 1) for r in doc_pages if r.rotation) or None,
+            )]
+            if want_xml:
+                doc_events.append(revlog.event(
+                    revlog.METADATA, svc,
+                    "metadata XML embedded in the PDF (associated file)" if single
+                    else "metadata XML written next to the PDF and listed in the hash manifest"))
+            if ts_cfg.get("mode") != "none":
+                doc_events.append(revlog.event(
+                    revlog.TS_REQUESTED, svc,
+                    "PAdES document timestamp over the whole PDF" if single else "RFC 3161 timestamp over the hash manifest",
+                    tsa=ts_cfg.get("url") or ts_cfg.get("mode"), qualified=str(bool(ts_cfg.get("qualified"))).lower()))
+            doc_log = events + doc_events
             confs = [r.ocr.confidence for r in doc_pages if r.ocr and r.ocr.words]
             mean_conf = round(sum(confs) / len(confs), 1) if confs else None
             scripts = sorted({(r.osd.script if r.osd else "unknown") for r in doc_pages})
@@ -303,6 +378,8 @@ def process_batch(
                         ocr_engine=f"OCRmyPDF {versions['ocrmypdf']} / {versions['tesseract']}",
                         languages=";".join(langs), scripts=",".join(scripts),
                         image=profile["optimiser"]["pdf_image"], pdfa=pdfa, mean_confidence=mean_conf,
+                        revision_log=doc_log, profile_version=str(profile.raw.get("config_version") or ""),
+                        profile_published_by=str(profile.raw.get("config_published_by") or ""),
                     )
                 )
 
@@ -365,6 +442,12 @@ def process_batch(
                 problems = check_manifest(manifest_path)
                 integrity = "ok" if not problems else problems
 
+            if ts_report.get("verified") or ts_report.get("gen_time"):
+                doc_log = doc_log + [revlog.event(
+                    revlog.TS_APPLIED, svc, "timestamp token received and verified" if ts_report.get("verified")
+                    else "timestamp token received; verification failed",
+                    genTime=ts_report.get("gen_time"), serial=ts_report.get("serial"), tsa=ts_report.get("tsa"),
+                    verified=str(bool(ts_report.get("verified"))).lower())]
             documents_report.append(
                 {
                     "seq": seq,
@@ -387,6 +470,9 @@ def process_batch(
                     "integrity": integrity,
                     "review_flags": flags,
                     "validation": "auto-accepted" if auto else f"confirmed by {confirmed_by}",
+                    # the embedded log plus the timestamp result (server-side copy, spec 9.1)
+                    "revision_log": doc_log,
+                    "operators": revlog.operators(doc_log),
                 }
             )
             log(f"[{job_id}]   {pdf_path.name}  pages {_page_ranges(doc.pages)}  {'REVIEW: ' + '; '.join(flags) if flags else 'ok'}")
@@ -406,6 +492,7 @@ def process_batch(
         "batch": {"file": batch_name, "sha256": batch_sha, "pages": len(results)},
         "profile": profile.name,
         "profile_version": profile.raw.get("config_version"),  # set when the admin console published it
+        "profile_published_by": profile.raw.get("config_published_by"),
         "versions": versions,
         "started": started.isoformat(timespec="seconds"),
         "finished": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
