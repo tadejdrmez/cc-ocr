@@ -4,7 +4,10 @@ The original scan is never modified. The optimiser produces:
 
 * ``ocr_image`` - the cleaned image Tesseract reads and split detection uses;
 * ``pdf_image`` - the image placed in the output PDF/A: the original scan
-  (default, ``pdf_image: original``) or the optimised one.
+  (default, ``pdf_image: original``), the optimised black-and-white one
+  (``optimised``), or per page (``mixed``): the original scan on pages with a
+  handwritten signature or a stamp/seal (:mod:`ccocr.marks`), black and white
+  on all other pages.
 
 The OCR text layer must line up with the image in the PDF, so geometric
 steps (deskew) are only applied when the PDF also carries the optimised
@@ -21,6 +24,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .marks import CHECKS, find_marks
+
 OPTIMISER_VERSION = "0.1.0"
 
 
@@ -35,6 +40,8 @@ class OptimisedPage:
     low_dpi: bool
     deskew_deg: float = 0.0
     steps: list[str] = field(default_factory=list)
+    pdf_is_original: bool = True  # the PDF page shows the original scan
+    marks: list[str] = field(default_factory=list)  # signatures/stamps found (``mixed`` only)
 
 
 def _to_gray(img: Image.Image) -> np.ndarray:
@@ -166,7 +173,18 @@ def optimise(img: Image.Image, dpi: float, settings: dict[str, Any]) -> Optimise
             steps.append("border removal: dark edges painted white")
 
     deskew_deg = 0.0
-    use_optimised_pdf = settings.get("pdf_image", "original") == "optimised"
+    pdf_mode = settings.get("pdf_image", "original")
+    use_optimised_pdf = pdf_mode == "optimised"
+    marks: list[str] = []
+    if pdf_mode == "mixed":
+        # decided before deskew: a page that keeps its scan is not straightened in the PDF
+        marks = [m.describe() for m in find_marks(img, dpi, settings.get("keep_colour_for", CHECKS))]
+        use_optimised_pdf = not marks
+        if marks:
+            steps.append("page image: original scan kept (signature or stamp: " + "; ".join(marks[:3])
+                         + (f"; +{len(marks) - 3} more" if len(marks) > 3 else "") + ")")
+        else:
+            steps.append("page image: black and white (no signature or stamp found)")
     if settings.get("deskew", True):
         angle = estimate_skew(binary, float(settings.get("max_deskew_deg", 10)))
         if abs(angle) >= 0.2:
@@ -197,4 +215,6 @@ def optimise(img: Image.Image, dpi: float, settings: dict[str, Any]) -> Optimise
         low_dpi=low_dpi,
         deskew_deg=deskew_deg,
         steps=steps,
+        pdf_is_original=not use_optimised_pdf,
+        marks=marks,
     )
