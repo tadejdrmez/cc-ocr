@@ -14,9 +14,11 @@ OCRmyPDF then converts the document to PDF/A without OCRing again
 
 * ``original`` - lossless only: images kept as they are, bilevel images
   recompressed with lossless JBIG2 when the encoder is installed.
-* ``compact`` - smallest file: additionally re-compresses colour/grey images
-  (JPEG quality ``output.jpeg_quality``, default 50) and reduces PNG colours.
-  Text and black-and-white pages stay lossless (no lossy JBIG2, spec 2.3).
+* ``compact`` - smallest file: colour/grey page images are re-encoded per
+  page by :mod:`ccocr.compact` (pages without real colour stored as grey,
+  optional lower resolution ``output.compact_dpi``, JPEG quality
+  ``output.jpeg_quality``). Text and black-and-white pages stay lossless (no
+  lossy JBIG2, spec 2.3).
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ from pathlib import Path
 import img2pdf
 import pikepdf
 from PIL import Image
+
+from .compact import PageImageResult, compact_pdf
 
 
 SIZES = ("original", "compact")
@@ -124,7 +128,8 @@ def _place_text(dest: pikepdf.Page, pdf: pikepdf.Pdf, text_page: pikepdf.Page, v
 
 
 def build_pdf(pages: list[AssemblyPage], out_path: Path, *, title: str, pdfa: str = "pdfa-2", language: str = "",
-              size: str = "original", jpeg_quality: int = 50) -> None:
+              size: str = "original", jpeg_quality: int = 50, compact_dpi: float = 0) -> list[PageImageResult]:
+    """Write the PDF/A; for ``compact`` returns what was done to each page image."""
     if size not in SIZES:
         raise ValueError(f"output.size must be one of {', '.join(SIZES)}")
     combined = pikepdf.new()
@@ -152,16 +157,20 @@ def build_pdf(pages: list[AssemblyPage], out_path: Path, *, title: str, pdfa: st
                 dest = combined.pages[-1]
                 if txt_pdf is not None:
                     _place_text(dest, combined, txt_pdf.pages[0], 0)
+        images: list[PageImageResult] = []
+        if size == "compact":
+            images = compact_pdf(combined, jpeg_quality=jpeg_quality, compact_dpi=compact_dpi)
         with tempfile.TemporaryDirectory() as td:
             raw = Path(td) / "raw.pdf"
             combined.save(raw)
-            _ocrmypdf(raw, out_path, title=title, pdfa=pdfa, size=size, jpeg_quality=jpeg_quality)
+            _ocrmypdf(raw, out_path, title=title, pdfa=pdfa)
     finally:
         for s in sources.values():
             s.close()
+    return images
 
 
-def _ocrmypdf(raw: Path, out_path: Path, *, title: str, pdfa: str, size: str, jpeg_quality: int) -> None:
+def _ocrmypdf(raw: Path, out_path: Path, *, title: str, pdfa: str) -> None:
     cmd = [
         "ocrmypdf",
         "--skip-text",
@@ -170,11 +179,9 @@ def _ocrmypdf(raw: Path, out_path: Path, *, title: str, pdfa: str, size: str, jp
         "--title", title,
         "--quiet",
     ]
-    if size == "compact":
-        cmd += ["--optimize", "2", "--jpeg-quality", str(int(jpeg_quality)), "--png-quality", "70"]
-    else:
-        cmd += ["--optimize", "1"]
-    cmd += [str(raw), str(out_path)]
+    # Lossless optimisation only (lossless JBIG2 for black and white); compact
+    # re-encoding already happened page by page, so images are not re-compressed twice.
+    cmd += ["--optimize", "1", str(raw), str(out_path)]
     res = subprocess.run(cmd, capture_output=True, text=True)
     # Exit code 0 = ok, 10 = PDF/A conversion produced a file but could not
     # be confirmed as valid; report both.

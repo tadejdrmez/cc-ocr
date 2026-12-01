@@ -94,10 +94,14 @@ SECTIONS: list[tuple[str, str, list[Field]]] = [
               "and faint marks can disappear. The archived scan always keeps full colour.",
               [("original", "Original scan (colour)"), ("optimised", "Black and white (smallest file)")]),
         Field("output.size", "File size", "select",
-              "Original keeps the scan images exactly as scanned. Compact makes the smallest file: colour and grey images "
-              "are re-compressed; black-and-white pages and the text layer stay lossless.",
+              "Original keeps the scan images exactly as scanned. Compact makes the smallest file: each page is checked "
+              "for colour (stamps, signatures, logos); pages without colour are stored grey, pages with colour stay colour, "
+              "and both are re-compressed as JPEG. Black-and-white pages and the text layer stay lossless.",
               [("original", "Original images (lossless)"), ("compact", "Compact (smallest file)")]),
         Field("output.jpeg_quality", "Compact: JPEG quality", "int", "30 to 95. Lower = smaller files. 50 is a good balance for colour scans; 75 or more saves little.", min=30, max=95),
+        Field("output.compact_dpi", "Compact: image resolution (dpi)", "int",
+              "0 keeps the scan's resolution. 200 roughly halves colour pages again and stays easy to read; "
+              "OCR always uses the full scan.", min=0, max=600),
         Field("output.metadata", "Metadata", "multi", "",
               [("xml", "Metadata XML"), ("filename", "Metadata in the file name")]),
         Field("output.naming", "File name pattern", "text",

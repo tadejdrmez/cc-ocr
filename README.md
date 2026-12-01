@@ -216,6 +216,11 @@ ccocr process demo.tif --profile profiles/example.yaml --out out --tsa-dir ./tsa
   but not translated yet.
 - With `pdf_image: original`, skew is detected and reported but not corrected,
   so the text layer stays aligned with the unchanged scan.
-- PDF pages are rasterised at their native resolution and embedded losslessly;
-  the original JPEG/CCITT streams are not passed through byte for byte yet.
+- File size: `output.size: original` (default) keeps the scan's own images
+  (JPEG, CCITT G4, ...) as they are. `output.size: compact` decides per page:
+  pages without real colour (paper tint, scanner noise and colour fringes do not
+  count) are stored grey, pages with a stamp, signature or logo stay colour; both
+  are stored as JPEG (`output.jpeg_quality`, default 50), optionally at a lower
+  resolution (`output.compact_dpi`, e.g. 200; 0 keeps it). Black-and-white pages
+  and the text layer stay lossless. The job report lists what was done per page.
 - PDF/A is produced by OCRmyPDF/Ghostscript; an independent veraPDF check is planned.

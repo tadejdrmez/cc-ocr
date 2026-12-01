@@ -64,6 +64,8 @@ DEFAULTS: dict[str, Any] = {
         # compact = smallest file, colour/grey images re-compressed (text stays sharp).
         "size": "original",
         "jpeg_quality": 50,
+        # compact only: resolution of stored colour/grey images (0 = keep the scan's resolution)
+        "compact_dpi": 0,
     },
     "timestamp": {
         "mode": "openssl-local",  # openssl-local | http | none
@@ -132,6 +134,9 @@ def load_profile(source: str | Path | dict[str, Any] | None) -> Profile:
         raise ProfileError("output.size must be 'original' or 'compact'")
     if not 30 <= int(raw["output"]["jpeg_quality"]) <= 95:
         raise ProfileError("output.jpeg_quality must be between 30 and 95")
+    cdpi = int(raw["output"].get("compact_dpi") or 0)
+    if cdpi and not 100 <= cdpi <= 600:
+        raise ProfileError("output.compact_dpi must be 0 (keep) or between 100 and 600")
     if raw["output"]["package"] not in {"single", "sidecars"}:
         raise ProfileError("output.package must be 'single' or 'sidecars'")
     if raw["timestamp"]["mode"] not in {"openssl-local", "http", "none"}:

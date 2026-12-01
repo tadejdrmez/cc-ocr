@@ -269,9 +269,11 @@ def process_batch(
                 warnings.append(f"document {seq} has no OCR'd pages; skipped")
                 continue
             langs = sorted({r.ocr.languages for r in doc_pages if r.ocr})
+            images: list = []
             try:
-                build_pdf(asm, tmp_pdf, title=base, pdfa=pdfa, size=out_cfg.get("size", "original"),
-                          jpeg_quality=int(out_cfg.get("jpeg_quality", 50)))
+                images = build_pdf(asm, tmp_pdf, title=base, pdfa=pdfa, size=out_cfg.get("size", "original"),
+                                   jpeg_quality=int(out_cfg.get("jpeg_quality", 50)),
+                                   compact_dpi=float(out_cfg.get("compact_dpi", 0) or 0))
                 pdfa_status = "converted"
             except PdfaWarning as w:
                 pdfa_status = "written; PDF/A validity not confirmed"
@@ -379,6 +381,8 @@ def process_batch(
                     "scripts": scripts,
                     "mean_confidence": mean_conf,
                     "pdfa": {"type": pdfa, "status": pdfa_status},
+                    # compact size: per page colour/grey decision and image size
+                    "images": [i.note() for i in images],
                     "timestamp": ts_report,
                     "integrity": integrity,
                     "review_flags": flags,

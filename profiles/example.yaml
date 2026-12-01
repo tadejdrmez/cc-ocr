@@ -39,6 +39,9 @@ output:
   naming: "{doctype}_{batch}_{seq}"
   max_length: 120
   on_collision: suffix
+  size: original           # original (scan images as they are) | compact (per-page grey/colour JPEG)
+  jpeg_quality: 50         # compact only
+  compact_dpi: 0           # compact only: 0 = keep resolution, e.g. 200 to halve colour pages again
 
 timestamp:
   mode: openssl-local      # openssl-local (test TSA) | http (cc-ca TimeStamp service) | none
