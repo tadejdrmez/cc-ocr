@@ -6,6 +6,12 @@ Every input folder has exactly one profile. Profiles are edited and published
 in the admin console (versioned, audited); YAML is the import/export format.
 Any key left out takes the default below (`src/ccocr/profile.py`).
 
+![Console → Profiles](img/console-profiles.png)
+
+*Console → Profiles*
+
+Screenshots come from a demo installation of CC OCR 0.2.0 with PR #5 and #6.
+
 Settings marked **PR #5** (Latin/Cyrillic search) and **PR #6** (B&W, colour
 if signed or stamped) come from pull requests that are not merged yet.
 
@@ -19,6 +25,10 @@ if signed or stamped) come from pull requests that are not merged yet.
 | `document_type` | `document` | Used when no separator sheet or rule gives a type. |
 | `classification` | empty | Classification-plan code when a folder holds one record class. |
 | `document_types` | invoice, contract, document | Separator sheets with another type are flagged. |
+
+![Profile → General](img/console-tab-general.png)
+
+*Profile → General*
 
 ### `optimiser` (image clean-up; changes only the image OCR reads unless `pdf_image` says otherwise)
 
@@ -36,6 +46,10 @@ if signed or stamped) come from pull requests that are not merged yet.
 | `pdf_image` | original | original, optimised, mixed (PR #6) | See "Image quality and file size". |
 | `keep_colour_for` (PR #6) | colour-ink, handwriting | either or both | Both; only used with `mixed`. |
 
+![Profile → Optimiser](img/console-tab-optimiser.png)
+
+*Profile → Optimiser*
+
 ### `ocr`
 
 | Key | Default | Recommended / notes |
@@ -51,6 +65,10 @@ if signed or stamped) come from pull requests that are not merged yet.
 
 Installed Tesseract packs: slv, hrv, srp, srp_latn, bos, sqi, eng, osd.
 
+![Profile → OCR & languages](img/console-tab-ocr.png)
+
+*Profile → OCR & languages*
+
 ### `split`
 
 | Key | Default | Recommended / notes |
@@ -61,6 +79,10 @@ Installed Tesseract packs: slv, hrv, srp, srp_latn, bos, sqi, eng, osd.
 | `rules` | none | See "Splitting by text rules" in the README; test with `ccocr test-rule`. |
 | `auto_accept` | false | false: an operator confirms each batch. On needs a written reason (audited). |
 | `drop_blank_pages` | true | false only if every physical side must be kept. |
+
+![Profile → Split](img/console-tab-split.png)
+
+*Profile → Split*
 
 ### `output`
 
@@ -76,6 +98,10 @@ Installed Tesseract packs: slv, hrv, srp, srp_latn, bos, sqi, eng, osd.
 | `jpeg_quality` | 50 | 30–95, compact only. 50 measured as the balance. |
 | `compact_dpi` | 0 | 0 = keep, or 100–600; 200 roughly halves colour pages again. |
 
+![Profile → Output & naming](img/console-tab-output.png)
+
+*Profile → Output & naming*
+
 ### `timestamp`
 
 | Key | Default | Recommended / notes |
@@ -86,6 +112,10 @@ Installed Tesseract packs: slv, hrv, srp, srp_latn, bos, sqi, eng, osd.
 | `embed_validation` | false | true: TSA chain OCSP/CRL stored in the PDF (long-term validation). |
 | `required` | true | true: no output without a verified timestamp. |
 | `qualified` | false | true only for a TSA on an EU trusted list. |
+
+![Trust services (demo with the built-in test TSA; production uses the cc-ca TimeStamp service)](img/console-trust.png)
+
+*Trust services (demo with the built-in test TSA; production uses the cc-ca TimeStamp service)*
 
 ## Getting the best OCR
 

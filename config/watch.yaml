@@ -10,4 +10,4 @@ retries: 3
 folders:
   - in: /data/in
     out: /data/out
-    profile: /app/profiles/example.yaml
+    profile: /tmp/ccocr/profiles/example.yaml
