@@ -59,6 +59,13 @@ or `split-auto-accepted`, `pages-reread`, `document-assembled`,
   log plus `timestamp-applied` (genTime, serial, TSA, verified), which cannot
   be inside the data it timestamps. The console shows it on the job report page.
 
+## Profiles
+
+Every setting, its default and recommended value, how to get the best OCR and
+the best image quality for the file size, recommended presets, and how the
+timestamp, embedded metadata and revision log support eIDAS 2.0, ZVDAGA and
+UVDAG: see [docs/profiles.md](docs/profiles.md).
+
 ## Run with Docker
 
 ### Windows PC (Docker Desktop with WSL2)
