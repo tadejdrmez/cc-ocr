@@ -16,7 +16,11 @@ Folders under ``root``::
     processing/   batches being processed (moved here atomically)
     archive/      original batches, unchanged, kept for traceability
     review/       batches waiting for operator separation, one folder per job (see review.py)
-    error/        batches that failed or were rejected, with an .error.txt next to them
+    error/        batches that failed or were rejected, with an .error.txt (the reason) and an
+                  .error.json (folder, job, SHA-256) next to them. "Process again" in the console
+                  writes <file>.reprocess.json there; the watcher then processes the file again
+                  in its folder, even if the same file was processed before, and moves the notes
+                  to error/_reprocessed/<date>/.
     .ccocr/       state database (SHA-256 of every processed batch)
 """
 
@@ -42,6 +46,18 @@ from .pipeline import process_batch
 from .profile import Profile, load_profile
 
 IGNORED_SUFFIXES = {".tmp", ".part", ".crdownload", ".partial"}
+
+# Notes next to a file in error/ (see the module docstring); the console reads and writes them too.
+ERROR_TEXT = ".error.txt"
+ERROR_INFO = ".error.json"
+REPROCESS = ".reprocess.json"
+NOTE_SUFFIXES = (ERROR_TEXT, ERROR_INFO, REPROCESS)
+REPROCESSED_DIR = "_reprocessed"
+
+
+def folder_key(folder: "WatchedFolder") -> str:
+    """How a watched folder is named in error notes and reprocess requests."""
+    return folder.name or str(folder.inbox)
 
 
 @dataclass
@@ -245,17 +261,29 @@ class Watcher:
         self.db.execute("INSERT OR REPLACE INTO batches VALUES (?,?,?,?,?)", (digest, name, job_id, status, datetime.now().isoformat()))
         self.db.commit()
 
-    def handle(self, folder: WatchedFolder, path: Path) -> None:
+    def _to_error(self, src: Path, name: str, text: str, *, folder: str = "", rel: str = "", job_id: str = "",
+                  digest: str = "", kind: str = "error", previous_job: str = "") -> Path:
+        """Move a batch to error/ with the reason (.error.txt) and what "Process again" needs (.error.json)."""
+        dest = self._move(src, self.config.root / "error", name)
+        dest.with_name(dest.name + ERROR_TEXT).write_text(text, encoding="utf-8")
+        info = {"file": name, "folder": folder, "rel": "" if rel in (".", None) else rel, "job": job_id,
+                "sha256": digest, "kind": kind, "previous_job": previous_job, "at": revlog.now()}
+        dest.with_name(dest.name + ERROR_INFO).write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+        return dest
+
+    def handle(self, folder: WatchedFolder, path: Path, *, rel: Path | None = None,
+               again: dict[str, Any] | None = None) -> None:
+        """Process one batch. ``again`` is a "Process again" request from the console (the batch then
+        comes from error/, ``rel`` is its subfolder, and an earlier identical batch is not a duplicate)."""
         root = self.config.root
-        rel = path.parent.relative_to(folder.inbox) if path.parent != folder.inbox else Path()
+        if rel is None:
+            rel = path.parent.relative_to(folder.inbox) if path.parent != folder.inbox else Path()
         shown = (rel / path.name).as_posix()
         marker = path.with_name(path.name + self._opt(folder, "marker_suffix"))
         job_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + path.stem[:20].replace(" ", "_")
         if folder.max_mb and path.stat().st_size > folder.max_mb * 1024 * 1024:
-            dest = self._move(path, root / "error", path.name)
-            dest.with_name(dest.name + ".error.txt").write_text(
-                f"File is larger than the folder limit of {folder.max_mb:g} MB.\n", encoding="utf-8"
-            )
+            self._to_error(path, path.name, f"File is larger than the folder limit of {folder.max_mb:g} MB.\n",
+                           folder=folder_key(folder), rel=rel.as_posix(), kind="too-large")
             if marker.exists():
                 marker.unlink()
             self._seen.pop(path, None)
@@ -267,21 +295,39 @@ class Watcher:
         self._seen.pop(path, None)
         digest = sha256_file(work)
         row = self.db.execute("SELECT job_id, status FROM batches WHERE sha256 = ?", (digest,)).fetchone()
-        if row and row[1] == "done" and folder.duplicate != "reprocess":
+        if row and row[1] == "done" and folder.duplicate != "reprocess" and again is None:
             if folder.duplicate == "skip":
                 self._move(work, root / "archive" / "duplicates" / rel, path.name)
                 self.log(f"duplicate skipped and archived: {shown} (job {row[0]})")
                 return
-            dest = self._move(work, root / "error", path.name)
-            dest.with_name(dest.name + ".error.txt").write_text(
-                f"Duplicate: identical file (SHA-256 {digest}) was already processed as job {row[0]}.\n", encoding="utf-8"
-            )
+            self._to_error(work, path.name,
+                           f"Duplicate: identical file (SHA-256 {digest}) was already processed as job {row[0]}.\n"
+                           "An Administrator or Operator can process it again: Jobs & logs, Errors, Process again.\n",
+                           folder=folder_key(folder), rel=rel.as_posix(), job_id=job_id, digest=digest,
+                           kind="duplicate", previous_job=row[0])
             self.log(f"duplicate skipped: {shown} (job {row[0]})")
             return
         svc = revlog.service("cc-ocr-watcher")
-        received = [revlog.event(revlog.RECEIVED, svc, f"batch {shown} picked up from watched folder "
-                                 f"{folder.name or folder.inbox}", file=shown, sha256=digest,
-                                 bytes=work.stat().st_size, folder=folder.name or str(folder.inbox), job=job_id)]
+        received = []
+        if again is not None:
+            # Who asked, why, and which job this replaces: in the documents' revision log and the job report.
+            prev = str(again.get("previous_job") or (row[0] if row else ""))
+            received.append(revlog.event(
+                revlog.REPROCESSED, revlog.user_from_decision(again),
+                f"processed again from the error folder: {again.get('reason', '')}".rstrip(": "),
+                at=str(again.get("at") or "") or None, previous_job=prev,
+                previous_status=row[1] if row else "", earlier_error=again.get("error_job") or "",
+                trigger="console"))
+        elif row and row[1] == "done":  # folder setting "Process again" for repeated files
+            received.append(revlog.event(
+                revlog.REPROCESSED, svc, f"identical batch processed again (folder {folder_key(folder)} "
+                "processes repeated files again)", previous_job=row[0], previous_status=row[1],
+                trigger="folder-setting"))
+        received.append(revlog.event(
+            revlog.RECEIVED, svc, f"batch {shown} " + ("taken from the error folder for watched folder "
+                                                       if again is not None else "picked up from watched folder ")
+            + folder_key(folder), file=shown, sha256=digest, bytes=work.stat().st_size, folder=folder_key(folder),
+            job=job_id))
         split = folder.profile["split"]
         if split.get("proposals") and not split.get("auto_accept", False):
             # Split proposals must be confirmed by an operator (spec 3.2): the batch is analysed
@@ -291,7 +337,7 @@ class Watcher:
             while job_dir.exists():  # same file name twice in one second
                 job_dir, n = root / "review" / f"{job_id}-{n}", n + 1
             job_id = job_dir.name
-            received[0]["params"]["job"] = job_id
+            received[-1]["params"]["job"] = job_id
             job_dir.mkdir(parents=True)
             held = self._move(work, job_dir, path.name)
             try:
@@ -300,9 +346,9 @@ class Watcher:
                                    folder=folder.name or str(folder.inbox), rel=rel.as_posix(), log=self.log,
                                    events=received, actor=svc)
             except Exception as e:  # noqa: BLE001
-                dest = self._move(held, root / "error", path.name)
-                dest.with_name(dest.name + ".error.txt").write_text(
-                    f"Job {job_id} could not be prepared for separation.\n\n{traceback.format_exc()}", encoding="utf-8")
+                self._to_error(held, path.name, f"Job {job_id} could not be prepared for separation.\n\n"
+                               f"{traceback.format_exc()}", folder=folder_key(folder), rel=rel.as_posix(),
+                               job_id=job_id, digest=digest)
                 review.remove(job_dir)
                 self._record(digest, shown, job_id, "error")
                 self.log(f"job {job_id} moved to error/: {e}")
@@ -318,16 +364,16 @@ class Watcher:
             n = self._failures.get(digest, 0) + 1
             self._failures[digest] = n
             retries = self._opt(folder, "retries")
-            if n < retries:
+            if n < retries and again is None:
                 self.log(f"job {job_id} failed (attempt {n}/{retries}), will retry: {e}")
                 self._move(work, folder.inbox / rel, path.name)
                 time.sleep(min(self.config.retry_backoff * n, 300))
                 return
-            dest = self._move(work, root / "error", path.name)
-            dest.with_name(dest.name + ".error.txt").write_text(
-                f"Job {job_id} failed after {n} attempt(s).\n\n{traceback.format_exc()}", encoding="utf-8"
-            )
-            self._record(digest, path.name, job_id, "error")
+            self._failures.pop(digest, None)
+            self._to_error(work, path.name, f"Job {job_id} failed after {n} attempt(s).\n\n{traceback.format_exc()}",
+                           folder=folder_key(folder), rel=rel.as_posix(), job_id=job_id, digest=digest)
+            if not (row and row[1] == "done"):  # never hide an earlier successful job
+                self._record(digest, shown, job_id, "error")
             self.log(f"job {job_id} moved to error/: {e}")
             return
         archive = root / "archive" / datetime.now().strftime("%Y-%m-%d") / rel
@@ -352,11 +398,11 @@ class Watcher:
             job_id, name, by = plan["job_id"], plan["batch_name"], str(decision.get("by") or "operator")
             shown = f"{plan['rel']}/{name}" if plan.get("rel") not in (None, "", ".") else name
             done += 1
+            where = {"folder": str(plan.get("folder") or ""), "rel": str(plan.get("rel") or ""), "job_id": job_id,
+                     "digest": str(plan.get("sha256") or "")}
             if decision.get("action") == "reject":
-                dest = self._move(batch, root / "error", name)
-                dest.with_name(dest.name + ".error.txt").write_text(
-                    f"Job {job_id} was rejected on the separation screen by {by} at {decision.get('at', '')}.\n"
-                    f"Reason: {decision.get('reason', '')}\n", encoding="utf-8")
+                self._to_error(batch, name, f"Job {job_id} was rejected on the separation screen by {by} at "
+                               f"{decision.get('at', '')}.\nReason: {decision.get('reason', '')}\n", kind="rejected", **where)
                 review.remove(job_dir)
                 self._record(plan["sha256"], shown, job_id, "rejected")
                 self.log(f"job {job_id} rejected by {by}")
@@ -365,11 +411,9 @@ class Watcher:
             try:
                 report = review.release(job_dir, decision, log=self.log)
             except Exception as e:  # noqa: BLE001
-                dest = self._move(batch, root / "error", name)
-                dest.with_name(dest.name + ".error.txt").write_text(
-                    f"Job {job_id} failed after the separation was confirmed by {by}.\n"
-                    f"Operator decision: {json.dumps(decision, ensure_ascii=False)}\n\n{traceback.format_exc()}",
-                    encoding="utf-8")
+                self._to_error(batch, name, f"Job {job_id} failed after the separation was confirmed by {by}.\n"
+                               f"Operator decision: {json.dumps(decision, ensure_ascii=False)}\n\n"
+                               f"{traceback.format_exc()}", **where)
                 review.remove(job_dir)
                 self._record(plan["sha256"], shown, job_id, "error")
                 self.log(f"job {job_id} moved to error/: {e}")
@@ -380,8 +424,44 @@ class Watcher:
             self.log(f"job {job_id} done: {len(report['documents'])} document(s) -> {plan['out_dir']}")
         return done
 
+    def reprocess_requested(self) -> int:
+        """Process again the files in error/ for which the console wrote a request (``<file>.reprocess.json``)."""
+        edir = self.config.root / "error"
+        done = 0
+        for req in sorted(edir.glob("*" + REPROCESS)):
+            name = req.name[: -len(REPROCESS)]
+            batch = edir / name
+            try:
+                ask = json.loads(req.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                self.log(f"process again {name}: request not readable: {e}")
+                continue
+            parked = edir / REPROCESSED_DIR / datetime.now().strftime("%Y-%m-%d")
+            folder = next((f for f in self.config.folders if folder_key(f) == ask.get("folder")), None)
+            if folder is None or not batch.is_file():
+                why = ("its file is no longer in the error folder" if not batch.is_file()
+                       else f"watched folder {ask.get('folder')!r} no longer exists")
+                with (edir / (name + ERROR_TEXT)).open("a", encoding="utf-8") as fh:
+                    fh.write(f"\nProcess again requested by {ask.get('by', '?')} at {ask.get('at', '')} "
+                             f"could not start: {why}.\n")
+                req.unlink(missing_ok=True)
+                self.log(f"process again {name}: not started, {why}")
+                continue
+            # The notes go aside (kept for traceability); the request is the record of who asked.
+            for suffix in (ERROR_TEXT, ERROR_INFO, REPROCESS):
+                note = edir / (name + suffix)
+                if note.exists():
+                    self._move(note, parked)
+            rel = Path(str(ask.get("rel") or "")) if ask.get("rel") not in (None, "", ".") else Path()
+            if rel.is_absolute() or ".." in rel.parts:
+                rel = Path()
+            self.log(f"process again {name} in folder {folder_key(folder)}, asked by {ask.get('by', '?')}")
+            self.handle(folder, batch, rel=rel, again=ask)
+            done += 1
+        return done
+
     def poll_once(self) -> int:
-        handled = self.release_reviewed()
+        handled = self.release_reviewed() + self.reprocess_requested()
         for folder in self.config.folders:
             if folder.paused:
                 continue

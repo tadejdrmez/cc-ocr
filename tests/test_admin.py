@@ -289,9 +289,59 @@ def test_job_report_shows_revision_log(client, tmp_path):
            revlog.event("separation-confirmed", revlog.user("ana", name="Ana Novak", role="Operator",
                                                              signed_in_at="2026-12-01T10:00:00+01:00"), "2 document(s)")]
     rep = {"job_id": "j1", "profile": "p", "started": "a", "finished": "b",
+           "reprocess_of": {"previous_job": "20261125-130040-OLD", "by": "tadej", "at": "t", "detail": "new settings"},
            "documents": [{"file": "inv_001.pdf", "batch_pages": "1-2", "metadata": {"doctype": "inv"}, "review_flags": [],
                           "revision_log": log, "operators": ["ana"]}]}
     (out / "_reports" / "scan.j1.job-report.json").write_text(json.dumps(rep))
     r = client.get(f"/jobs/report?folder={fid}&file=scan.j1.job-report.json")
     assert r.status_code == 200
     assert "Revision log" in r.text and "Ana Novak" in r.text and "separation-confirmed" in r.text
+    assert "Processed again" in r.text and "20261125-130040-OLD" in r.text
+
+
+def test_process_again_from_errors(client):
+    import json
+
+    edir = client.data_dir / "error"
+    edir.mkdir(exist_ok=True)
+    sha = "b" * 64
+    # an older note (text only) and a new one (with .error.json)
+    (edir / "old.pdf").write_bytes(b"x")
+    (edir / "old.pdf.error.txt").write_text(f"Duplicate: identical file (SHA-256 {sha}) was already processed as job 20261125-130040-OLD.\n")
+    (edir / "new.pdf").write_bytes(b"y")
+    (edir / "new.pdf.error.txt").write_text("Job j2 failed after 3 attempt(s).\n")
+    (edir / "new.pdf.error.json").write_text(json.dumps({"kind": "error", "folder": "elsewhere", "job": "j2"}))
+    r = client.get("/jobs")
+    assert "Process all duplicates again (1)" in r.text and "Process selected again" in r.text
+    # a reason is required
+    r = client.post("/jobs/errors/reprocess", data={"csrf": client.token, "all": "duplicates"}, follow_redirects=True)
+    assert "Write why" in r.text and not (edir / "old.pdf.reprocess.json").exists()
+    r = client.post("/jobs/errors/reprocess", data={"csrf": client.token, "all": "duplicates", "reason": "new settings"},
+                    follow_redirects=True)
+    assert "1 file(s) will be processed again" in r.text and "Queued to process again" in r.text
+    req = json.loads((edir / "old.pdf.reprocess.json").read_text())
+    folder = client.app.state.store.folders()[0]
+    assert req["previous_job"] == "20261125-130040-OLD" and req["sha256"] == sha and req["by"] == "tadej"
+    assert req["folder"] == (folder["name"] or str(Path(folder["in"]).resolve())) and req["session"]
+    # the file says it came from a folder that no longer exists: the admin has to choose one
+    r = client.post("/jobs/errors/reprocess", data={"csrf": client.token, "file": "new.pdf", "reason": "retry"},
+                    follow_redirects=True)
+    assert "Choose the watched folder" in r.text and not (edir / "new.pdf.reprocess.json").exists()
+    r = client.post("/jobs/errors/reprocess", data={"csrf": client.token, "file": ["new.pdf", "../x"], "reason": "retry",
+                                                    "folder": req["folder"]}, follow_redirects=True)
+    assert json.loads((edir / "new.pdf.reprocess.json").read_text())["error_job"] == "j2"
+    rows = client.app.state.store.audit_rows(action="Process again")
+    assert len(rows) == 2 and rows[0]["reason"] in ("retry", "new settings")
+    # reviewers see the errors but cannot process them again
+    from ccocr.admin.security import hash_password
+
+    (edir / "old.pdf.reprocess.json").unlink()
+    client.app.state.store.add_user("rita", "Rita", hash_password(PW), ["reviewer"], must_change=False)
+    client.post("/logout", data={"csrf": client.token})
+    r = client.post("/login", data={"csrf": _csrf(client.get("/login").text), "login": "rita", "password": PW},
+                    follow_redirects=True)
+    tok = _csrf(r.text)
+    r = client.get("/jobs")
+    assert "old.pdf" in r.text and "Process selected again" not in r.text
+    r = client.post("/jobs/errors/reprocess", data={"csrf": tok, "all": "duplicates", "reason": "x"}, follow_redirects=True)
+    assert "needs the Administrator or Operator role" in r.text and not (edir / "old.pdf.reprocess.json").exists()

@@ -5,6 +5,7 @@
 <div class="card"><div class="hd">{{ _("Summary") }}</div><div class="scroll"><table class="t">
   {% if rep.job_id %}<tr><td>{{ _("Job") }}</td><td class="mono">{{ rep.job_id }}</td></tr>{% endif %}
   {% if rep.batch %}<tr><td>{{ _("Batch") }}</td><td class="mono">{{ rep.batch.file }} · {{ rep.batch.pages }} {{ _("pages") }} · sha256 {{ (rep.batch.sha256 or '')[:12] }}…</td></tr>{% endif %}
+  {% if rep.reprocess_of %}<tr><td>{{ _("Processed again") }}</td><td><span class="pill acc">{{ _("rescan") }}</span> {{ _("of job") }} <span class="mono">{{ rep.reprocess_of.previous_job or "?" }}</span> · {{ _("by") }} {{ rep.reprocess_of.by }} · {{ rep.reprocess_of.at }}{% if rep.reprocess_of.detail %}<div class="muted">{{ rep.reprocess_of.detail }}</div>{% endif %}</td></tr>{% endif %}
   <tr><td>{{ _("Profile") }}</td><td>{{ rep.profile }}{% if rep.profile_version %} · v{{ rep.profile_version }}{% endif %}</td></tr>
   <tr><td>{{ _("Time") }}</td><td>{{ rep.started }} → {{ rep.finished }}</td></tr>
   <tr><td>{{ _("Documents") }}</td><td>{% for d in rep.documents %}<div><span class="mono">{{ d.file }}</span> <span class="muted">p. {{ d.batch_pages }} · {{ d.metadata.doctype if d.metadata }}</span>

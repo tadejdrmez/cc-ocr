@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros.html" import csrf_field with context %}
 {% block title %}{{ _("Jobs & logs") }}{% endblock %}{% block heading %}{{ _("Jobs & logs") }}{% endblock %}
 {% block content %}
 {% if review %}<div class="banner warn">{{ review|length }} {{ _("batch(es) wait for separation.") }} <a href="/review">{{ _("Open the separation screen") }}</a></div>{% endif %}
@@ -6,7 +7,23 @@
   <div class="scroll"><table class="t"><tr><th>{{ _("Report") }}</th><th>{{ _("Folder") }}</th><th>{{ _("Written") }}</th></tr>
   {% for r in reports %}<tr><td><a class="mono" href="/jobs/report?folder={{ r.folder }}&file={{ r.file|urlencode }}">{{ r.file }}</a></td><td>{{ r.folder_name }}</td><td class="muted">{{ r.at }}</td></tr>
   {% else %}<tr><td colspan="3" class="muted">{{ _("No job reports yet.") }}</td></tr>{% endfor %}</table></div></div>
-<div class="card"><div class="hd">{{ _("Errors") }} {% if errors %}<span class="pill bad">{{ errors|length }}</span>{% endif %}</div>
-  <div class="bd col">{% for e in errors %}<details><summary><span class="mono">{{ e.name }}</span> <span class="muted small">{{ e.at }}</span></summary><pre class="code">{{ e.text }}</pre></details>
-  {% else %}<span class="muted">{{ _("No errors.") }}</span>{% endfor %}</div></div>
+<div class="card" id="errors"><div class="hd">{{ _("Errors") }} {% if errors_total %}<span class="pill bad">{{ errors_total }}</span>{% endif %}</div>
+  {% if errors and can_reprocess %}<form method="post" action="/jobs/errors/reprocess">{{ csrf_field() }}{% endif %}
+  <div class="bd col">{% for e in errors %}<details><summary>{% if can_reprocess and not e.pending %}<input type="checkbox" name="file" value="{{ e.name }}" aria-label="{{ _('Select') }} {{ e.name }}"> {% endif %}<span class="mono">{{ e.name }}</span> <span class="muted small">{{ e.at }}</span>
+      {% if e.kind == 'duplicate' %} <span class="pill n">{{ _("Duplicate") }}</span>{% endif %}{% if e.pending %} <span class="pill warn">{{ _("Queued to process again") }}</span>{% endif %}</summary><pre class="code">{{ e.text }}</pre></details>
+  {% else %}<span class="muted">{{ _("No errors.") }}</span>{% endfor %}
+  {% if errors_total > errors|length %}<span class="muted small">{{ _("Showing the newest") }} {{ errors|length }} {{ _("of") }} {{ errors_total }}.</span>{% endif %}</div>
+  {% if errors and can_reprocess %}
+  <div class="bd col" style="border-top:1px solid var(--line)">
+    <div class="help">{{ _("Process again: the selected files are processed once more in their watched folder with its current profile, even if the same file was processed before. The new job report and the documents' revision log record who asked, why, and the earlier job. Earlier output is not changed.") }}</div>
+    <div class="row">
+      <div class="f"><label for="rp-folder">{{ _("Watched folder") }}</label><select id="rp-folder" name="folder">
+        <option value="">{{ _("The folder each file came from") }}</option>
+        {% for f in folders %}<option value="{{ f.key }}">{{ f.name }}</option>{% endfor %}</select></div>
+      <div class="f" style="flex:1"><label for="rp-reason">{{ _("Reason") }}</label><input id="rp-reason" name="reason" required maxlength="500" placeholder="{{ _('e.g. new profile settings') }}"></div>
+    </div>
+    <div class="row"><button class="btn pri">{{ _("Process selected again") }}</button>
+      {% if duplicates %}<button class="btn" name="all" value="duplicates">{{ _("Process all duplicates again") }} ({{ duplicates }})</button>{% endif %}</div>
+  </div></form>{% endif %}
+</div>
 {% endblock %}
