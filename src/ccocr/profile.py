@@ -57,6 +57,9 @@ DEFAULTS: dict[str, Any] = {
         "package": "single",
         "metadata": ["xml"],  # xml and/or filename
         "naming": "{doctype}_{batch}_{seq}",
+        # A batch that becomes exactly one document (no separator sheet, no split) keeps the
+        # scanned file's name (scan.tif -> scan.pdf). Split batches use the naming pattern.
+        "keep_input_name": True,
         "date_format": "%Y-%m-%d",
         "max_length": 120,
         "on_collision": "suffix",

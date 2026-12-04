@@ -23,7 +23,7 @@ from typing import Any, Callable
 from . import __version__, revlog
 from .assemble import AssemblyPage, PdfaWarning, build_pdf, ocrmypdf_version, source_as_pdf
 from .ingest import SourcePage, load_batch, sha256_file
-from .naming import NamingError, build_name, unique_path
+from .naming import NamingError, build_name, input_name, unique_path
 from .ocr import OsdResult, PageOcr, detect_osd, ocr_page, rotate_upright, tesseract_version
 from .optimiser import OPTIMISER_VERSION, OptimisedPage, optimise
 from .pades import add_document_timestamp, embed_files, verify_pdf
@@ -271,6 +271,12 @@ def process_batch(
     # and every report and XML says so ("auto-accepted").
     auto = confirmed_by is None
     documents_report: list[dict[str, Any]] = []
+    # One document and no separator sheet: the output keeps the scanned file's name.
+    keep_name = (
+        bool(out_cfg.get("keep_input_name", True))
+        and len(plan.documents) == 1
+        and not any(r.facts.separator is not None for r in results)
+    )
     warnings: list[str] = []
 
     # Documents are written to a staging folder and moved into out/ only when the whole
@@ -307,11 +313,14 @@ def process_batch(
                 flags.append(f"resolution below minimum on batch page(s) {', '.join(map(str, lowdpi))}")
 
             naming = out_cfg.get("naming", "{doctype}_{batch}_{seq}")
-            try:
-                base = build_name(naming, meta, max_length=int(out_cfg.get("max_length", 120)))
-            except NamingError as e:
-                flags.append(f"naming: {e}; fallback name used")
-                base = build_name("{doctype}_{batch}_{seq}", meta)
+            base = input_name(batch_name, max_length=int(out_cfg.get("max_length", 120))) if keep_name else ""
+            name_source = "input file" if base else "pattern"
+            if not base:
+                try:
+                    base = build_name(naming, meta, max_length=int(out_cfg.get("max_length", 120)))
+                except NamingError as e:
+                    flags.append(f"naming: {e}; fallback name used")
+                    base = build_name("{doctype}_{batch}_{seq}", meta)
             exts = (".pdf",) if single else (".pdf", ".xml", ".manifest.xml", ".tsr")
             base = unique_path(out_dir, base, exts, out_cfg.get("on_collision", "suffix"))
 
@@ -452,6 +461,7 @@ def process_batch(
                 {
                     "seq": seq,
                     "file": pdf_path.name,
+                    "name_from": name_source,
                     "package": package,
                     "metadata_xml": (f"embedded: {xml_name}" if single else xml_name) if xml_name else None,
                     "manifest": manifest_name,
