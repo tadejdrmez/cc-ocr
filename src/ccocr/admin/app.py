@@ -32,6 +32,7 @@ from .. import __version__
 from ..naming import NamingError, build_name
 from ..profile import ProfileError
 from ..rules import PageContext, RuleError, compile_rule
+from ..watcher import ERROR_INFO, ERROR_TEXT, NOTE_SUFFIXES, REPROCESS
 from . import forms, mounts
 from .i18n import LANGUAGES, translator
 from .security import check_password, hash_password, new_token, password_problem, temp_password
@@ -148,7 +149,7 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
         root = store.data
         def count(d: str, pattern: str = "*") -> int:
             p = root / d
-            return sum(1 for x in p.glob(pattern) if x.is_file() and not x.name.endswith(".error.txt")) if p.exists() else 0
+            return sum(1 for x in p.glob(pattern) if x.is_file() and not x.name.endswith(NOTE_SUFFIXES)) if p.exists() else 0
         return {"review": len([j for j in review_jobs() if j["state"] in ("ready", "legacy")]),
                 "error": count("error"), "processing": count("processing")}
 
@@ -495,19 +496,105 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
         flash(request, f"{plan.get('batch_name')} rejected. It moves to the error folder on the next poll.")
         return RedirectResponse("/review", 303)
 
+    # -- errors and "Process again" (error/<file> + notes; see ccocr/watcher.py) --
+
+    LEGACY_DUP = re.compile(r"^Duplicate: identical file \(SHA-256 ([0-9a-f]{64})\) was already processed as job (\S+?)\.?$", re.M)
+
+    def watch_folder_key(f: dict[str, Any]) -> str:
+        return f["name"] or str(Path(f["in"]).resolve())  # as ccocr.watcher.folder_key names it
+
+    def error_files() -> list[dict[str, Any]]:
+        """Files in error/ with their reason, where they came from and whether "Process again" is pending."""
+        edir = store.data / "error"
+        if not edir.is_dir():
+            return []
+        out = []
+        for p in edir.iterdir():
+            if not p.is_file() or p.name.endswith(NOTE_SUFFIXES) or p.name.startswith(".") or p.name.endswith(".tmp"):
+                continue
+            txt = p.with_name(p.name + ERROR_TEXT)
+            text = txt.read_text(encoding="utf-8", errors="replace")[:4000] if txt.exists() else ""
+            try:
+                info = json.loads(p.with_name(p.name + ERROR_INFO).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                info = {}
+                m = LEGACY_DUP.search(text)  # older notes have no .error.json: the reason text is all there is
+                if m:
+                    info = {"kind": "duplicate", "sha256": m.group(1), "previous_job": m.group(2)}
+                elif text.startswith("Duplicate"):
+                    info = {"kind": "duplicate"}
+            mtime = (txt if txt.exists() else p).stat().st_mtime
+            out.append({"name": p.name, "text": text, "info": info, "kind": info.get("kind", "error"),
+                        "mtime": mtime, "at": datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M"),
+                        "pending": p.with_name(p.name + REPROCESS).exists()})
+        out.sort(key=lambda e: e["mtime"], reverse=True)
+        return out
+
+    def can_reprocess(u: sqlite3.Row) -> bool:
+        return bool({"admin", "operator"} & set(roles_of(u)))
+
     @app.get("/jobs", response_class=HTMLResponse)
     def jobs(request: Request):  # noqa: ANN202
-        need(request)
-        errors = []
-        edir = store.data / "error"
-        if edir.is_dir():
-            for p in sorted(edir.glob("*.error.txt"), key=lambda x: x.stat().st_mtime, reverse=True)[:50]:
-                errors.append({"name": p.name[: -len(".error.txt")], "text": p.read_text(encoding="utf-8", errors="replace")[:4000],
-                               "at": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
+        u = need(request)
+        errors = error_files()
         review = [j for j in review_jobs() if j["state"] in ("ready", "legacy")]
+        folders = [{"key": watch_folder_key(f), "name": f["name"] or f["in"]} for f in store.folders()]
         return render(request, "jobs.html", {"reports": [
             {**r, "at": datetime.fromtimestamp(r["mtime"]).strftime("%Y-%m-%d %H:%M")} for r in reports()],
-            "errors": errors, "review": review, "batches": recent_batches(100)})
+            "errors": errors[:200], "errors_total": len(errors), "review": review, "batches": recent_batches(100),
+            "can_reprocess": can_reprocess(u), "folders": folders,
+            "duplicates": sum(1 for e in errors if e["kind"] == "duplicate" and not e["pending"])})
+
+    @app.post("/jobs/errors/reprocess")
+    async def errors_reprocess(request: Request):  # noqa: ANN202
+        u = need(request)
+        if not can_reprocess(u):
+            flash(request, "Processing files again needs the Administrator or Operator role.", "bad")
+            return RedirectResponse("/jobs", 303)
+        form = await form_data(request)
+        reason = str(form.get("reason", "")).strip()[:500]
+        if not reason:
+            flash(request, "Write why the files are processed again (for example: new profile settings).", "bad")
+            return RedirectResponse("/jobs#errors", 303)
+        errors = {e["name"]: e for e in error_files()}
+        if form.get("all") == "duplicates":
+            names = [n for n, e in errors.items() if e["kind"] == "duplicate"]
+        else:
+            names = [str(n) for n in form.getlist("file")]
+        names = [n for n in dict.fromkeys(names) if n in errors and not errors[n]["pending"]]
+        if not names:
+            flash(request, "Select at least one file that is not already queued.", "warn")
+            return RedirectResponse("/jobs#errors", 303)
+        known = {f["key"]: f for f in ({"key": watch_folder_key(f), "name": f["name"]} for f in store.folders())}
+        chosen = str(form.get("folder", ""))
+        login, role = actor(u)
+        queued, missing = [], []
+        for n in names:
+            e = errors[n]
+            key = chosen or e["info"].get("folder") or (next(iter(known)) if len(known) == 1 else "")
+            if key not in known:
+                missing.append(n)
+                continue
+            req = {"by": login, "role": role, "at": now_iso(), **signed_in(request, u), "reason": reason,
+                   "folder": key, "rel": e["info"].get("rel", "") if key == e["info"].get("folder") else "",
+                   "previous_job": e["info"].get("previous_job", ""), "error_job": e["info"].get("job", ""),
+                   "error_kind": e["kind"], "sha256": e["info"].get("sha256", "")}
+            target = store.data / "error" / (n + REPROCESS)
+            try:
+                with open(target, "x", encoding="utf-8") as fh:  # exclusive: one request per file
+                    json.dump(req, fh, ensure_ascii=False, indent=1)
+            except FileExistsError:
+                continue
+            queued.append(n)
+            store.audit(login, role, "Process again", f"error file {n} (folder {known[key]['name'] or key})",
+                        old={"kind": e["kind"], "previous_job": req["previous_job"], "error_job": req["error_job"]},
+                        reason=reason)
+        if queued:
+            flash(request, f"{len(queued)} file(s) will be processed again on the next poll, with the folder's current profile.")
+        if missing:
+            flash(request, f"Choose the watched folder for {len(missing)} file(s) that do not record where they came from: "
+                  + ", ".join(missing[:5]) + ("…" if len(missing) > 5 else ""), "warn")
+        return RedirectResponse("/jobs#errors", 303)
 
     @app.get("/jobs/report", response_class=HTMLResponse)
     def job_report(request: Request, folder: int, file: str):  # noqa: ANN202

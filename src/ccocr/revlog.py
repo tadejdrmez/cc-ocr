@@ -36,6 +36,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 # Actions, in the order they normally occur.
+REPROCESSED = "reprocessed"           # batch processed again: "Process again" in the console, or a
+                                      # folder that processes repeated files again; names the earlier job
 RECEIVED = "received"                 # batch picked up from a watched folder / given to the CLI
 ANALYSED = "analysed"                 # pages optimised, codes read, OCR'd
 SPLIT_PROPOSED = "split-proposed"     # separation proposals computed
