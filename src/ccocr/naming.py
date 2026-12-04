@@ -60,6 +60,26 @@ def build_name(pattern: str, metadata: dict[str, str], *, max_length: int = 120,
     return name
 
 
+def input_name(file_name: str, *, max_length: int = 120, extension: str = ".pdf") -> str:
+    """Base name of the scanned input file, kept as close to the original as possible.
+
+    Used when a batch becomes exactly one document (no separator sheet, no split), so
+    ``SPISAK STAVKI BOLOVANJA.tif`` is delivered as ``SPISAK STAVKI BOLOVANJA.pdf``.
+    Unlike :func:`build_name` spaces are kept; only characters that are unsafe on
+    Windows/SMB are replaced. Returns "" when nothing usable is left.
+    """
+    v = unicodedata.normalize("NFC", Path(str(file_name)).stem)
+    v = UNSAFE.sub("-", v)
+    v = re.sub(r"\s+", " ", v).strip()
+    limit = max_length - len(extension)
+    if len(v) > limit:
+        v = v[:limit]
+    v = v.rstrip(" .")  # Windows drops trailing dots and spaces
+    if v and v.split(".")[0].strip().upper() in RESERVED:
+        v = f"_{v}"
+    return v
+
+
 def unique_path(directory: Path, base: str, extensions: tuple[str, ...], on_collision: str = "suffix") -> str:
     """Return a base name for which none of ``base + ext`` exists (case-insensitive)."""
     existing = {p.name.casefold() for p in directory.iterdir()} if directory.exists() else set()

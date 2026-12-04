@@ -225,3 +225,27 @@ def test_revision_log_without_operator(single):
     acts = root.xpath("m:revisionLog/m:event/@action", namespaces={"m": MD_NS})
     assert acts == ["received", "analysed", "split-proposed", "split-auto-accepted", "document-assembled",
                     "metadata-embedded", "timestamp-requested"]
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract not installed")
+def test_one_document_keeps_the_scanned_file_name(tmp_path):
+    """No separator sheet and no split: the PDF keeps the input file's name; a second run
+    never overwrites it; split batches and keep_input_name: false use the pattern."""
+    from PIL import Image, ImageSequence
+
+    demo_batch(tmp_path / "demo.tif")
+    first = next(ImageSequence.Iterator(Image.open(tmp_path / "demo.tif"))).copy().convert("L")
+    src = tmp_path / "SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA.tif"
+    first.save(src, dpi=(300, 300), compression="tiff_lzw")
+    out = tmp_path / "out"
+    prof = load_profile({"timestamp": {"mode": "none"}, "split": {"proposals": [], "auto_accept": True}})
+    r1 = process_batch(src, prof, out)
+    r2 = process_batch(src, prof, out)
+    assert r1["documents"][0]["file"] == "SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA.pdf"
+    assert r1["documents"][0]["name_from"] == "input file"
+    assert r2["documents"][0]["file"] == "SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA_2.pdf"
+    off = load_profile({"timestamp": {"mode": "none"}, "split": {"proposals": [], "auto_accept": True},
+                        "output": {"keep_input_name": False, "naming": "{doctype}_{seq}"}})
+    r3 = process_batch(src, off, tmp_path / "out3")
+    assert r3["documents"][0]["file"] == "document_001.pdf"
+    assert r3["documents"][0]["name_from"] == "pattern"
