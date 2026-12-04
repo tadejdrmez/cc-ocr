@@ -288,3 +288,75 @@ def test_separation_screen_round_trip(tmp_path):
     assert who.get("signedInAt") == "2026-11-25T09:55:00+01:00"
     assert root.xpath("m:revisionLog/m:event/@action", namespaces=ns) == acts
     assert "2 page(s) removed" in ev.findtext("m:detail", namespaces=ns)
+
+
+def _fake_process(monkeypatch, calls):
+    from ccocr import watcher
+
+    def process(work, profile, out_dir, *, job_id, events, **kw):
+        calls.append({"job": job_id, "events": events})
+        return {"documents": []}
+
+    monkeypatch.setattr(watcher, "process_batch", process)
+
+
+def _drop(tmp_path, name="a.pdf", data=b"%PDF-1.4 same"):
+    (tmp_path / "in" / name).write_bytes(data)
+    (tmp_path / "in" / (name + ".done")).write_bytes(b"")
+
+
+def test_duplicate_error_records_where_it_came_from_and_process_again(tmp_path, monkeypatch):
+    import json
+
+    calls = []
+    _fake_process(monkeypatch, calls)
+    w = make(tmp_path)
+    _drop(tmp_path)
+    w.poll_once()
+    first = calls[0]["job"]
+    _drop(tmp_path)
+    w.poll_once()
+    assert len(calls) == 1
+    info = json.loads((tmp_path / "error" / "a.pdf.error.json").read_text())
+    assert info["kind"] == "duplicate" and info["previous_job"] == first and info["folder"] == str(tmp_path / "in")
+    # the console asks for it to be processed again
+    (tmp_path / "error" / "a.pdf.reprocess.json").write_text(json.dumps(
+        {"by": "tadej", "name": "Tadej", "role": "Administrator", "at": "2026-12-04T01:30:00+01:00",
+         "reason": "new profile settings", "folder": info["folder"], "rel": "", "previous_job": first}))
+    assert w.poll_once() == 1
+    assert len(calls) == 2
+    ev = calls[1]["events"]
+    assert ev[0]["action"] == "reprocessed" and ev[0]["actor"]["id"] == "tadej"
+    assert ev[0]["params"]["previous_job"] == first and ev[0]["params"]["trigger"] == "console"
+    assert "new profile settings" in ev[0]["detail"] and ev[1]["action"] == "received"
+    # the batch is archived, the notes are kept aside, and the error list is empty
+    assert not [p for p in (tmp_path / "error").iterdir() if p.is_file()]
+    parked = list((tmp_path / "error" / "_reprocessed").rglob("a.pdf.*"))
+    assert sorted(p.name for p in parked) == ["a.pdf.error.json", "a.pdf.error.txt", "a.pdf.reprocess.json"]
+    assert w.db.execute("SELECT job_id, status FROM batches").fetchone() == (calls[1]["job"], "done")
+
+
+def test_process_again_for_unknown_folder_is_noted_not_lost(tmp_path):
+    import json
+
+    w = make(tmp_path)
+    (tmp_path / "error" / "b.pdf").write_bytes(b"x")
+    (tmp_path / "error" / "b.pdf.error.txt").write_text("Duplicate: ...\n")
+    (tmp_path / "error" / "b.pdf.reprocess.json").write_text(json.dumps({"by": "ana", "folder": "gone", "reason": "r"}))
+    w.poll_once()
+    assert (tmp_path / "error" / "b.pdf").is_file() and not (tmp_path / "error" / "b.pdf.reprocess.json").exists()
+    assert "could not start" in (tmp_path / "error" / "b.pdf.error.txt").read_text()
+
+
+def test_folder_set_to_process_again_links_the_earlier_job(tmp_path, monkeypatch):
+    calls = []
+    _fake_process(monkeypatch, calls)
+    w = make(tmp_path, duplicate="reprocess")
+    _drop(tmp_path)
+    w.poll_once()
+    _drop(tmp_path)
+    w.poll_once()
+    assert len(calls) == 2 and calls[0]["events"][0]["action"] == "received"
+    again = calls[1]["events"][0]
+    assert again["action"] == "reprocessed" and again["params"]["trigger"] == "folder-setting"
+    assert again["params"]["previous_job"] == calls[0]["job"]

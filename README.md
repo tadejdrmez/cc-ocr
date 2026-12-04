@@ -14,7 +14,7 @@ with it off wait for an operator to confirm the split.
 
 | Step | What happens |
 | --- | --- |
-| Import | Polls `in/`; takes a file only when its size is stable for N polls and it can be opened, or when `<file>.done` exists. Duplicates (same SHA-256) are refused. Originals go unchanged to `archive/`. |
+| Import | Polls `in/`; takes a file only when its size is stable for N polls and it can be opened, or when `<file>.done` exists. Duplicates (same SHA-256) are refused by default; they can be processed again from the console (see [Processing a file again](#processing-a-file-again)). Originals go unchanged to `archive/`. |
 | Optimise | Auto-levels, despeckle, Sauvola binarisation, border removal, DPI normalisation, skew detection, blank-page detection. The original scan stays the image in the PDF (default). |
 | Split proposals | QR separator sheets, blank pages, **text rules** (logical expressions on the page's OCR text), other barcodes, fixed page count. |
 | OCR | Per-page orientation and script detection; Latin pages read with `slv+hrv+srp_latn+eng`, Cyrillic with `srp+srp_latn` (configurable); low-confidence pages retried with the other set. Pages may mix both scripts: every set also reads the other one (`ocr.mixed_scripts`, adds `srp` to Latin sets). |
@@ -26,7 +26,7 @@ in/  ->  processing/  ->  out/invoice_batch_001.pdf       searchable PDF/A-3, me
                           out/invoice_batch_002.pdf
                           out/_reports/batch.<job>.job-report.json
           archive/<date>/batch.pdf   (original, unchanged)
-          error/                     (failed or duplicate batches + .error.txt)
+          error/                     (failed or duplicate batches + .error.txt and .error.json)
 ```
 
 With `output.package: sidecars` each document is instead four files:
@@ -42,7 +42,8 @@ Each document's metadata XML (schema 1.1) ends with a `<revisionLog>`: every
 processing step in order, with its time and who did it. It is written before
 the timestamp, so the PAdES document timestamp (or, in sidecar mode, the
 manifest timestamp) covers it; changing one character of the log breaks the
-timestamp. Steps: `received`, `analysed` (optimise, codes, OCR, with engine
+timestamp. Steps: `reprocessed` (only when a batch is processed again, see
+below), `received`, `analysed` (optimise, codes, OCR, with engine
 versions), `split-proposed`, `held-for-separation`, `separation-confirmed`
 or `split-auto-accepted`, `pages-reread`, `document-assembled`,
 `metadata-embedded`, `timestamp-requested`.
@@ -149,6 +150,33 @@ it on its next poll, reusing the OCR it already did, and the job report and
 metadata say "confirmed by <login>". A rejected batch moves to `error/` with
 the reason. Both are in the audit log. Reordering pages and correcting OCR
 text are not part of this version.
+
+### Processing a file again
+
+Every file in `error/` (a duplicate, a failed job, a rejected batch) is listed
+under **Jobs & logs → Errors**. An Administrator or Operator can tick files, or
+use **Process all duplicates again**, give a reason (required, e.g. "new
+profile settings") and send them back. Reviewers can only look.
+
+- The console writes `<file>.reprocess.json` next to the file; on its next
+  poll the watcher processes it in the watched folder it came from (recorded
+  in `<file>.error.json`; for older error notes without it, choose the
+  folder in the form), with that folder's **current** profile, even when the
+  same file was processed before. Operator separation applies as usual.
+- The new job's documents start their revision log with a `reprocessed` step:
+  who asked (signed-in user, as for separation), when, the reason and the
+  earlier job id (`previous_job`). The job report has the same under
+  `reprocess_of`, and the console shows it on the job report page. The
+  console audit log has an entry "Process again" per file.
+- Earlier output is not changed or deleted: both versions exist, each with its
+  own timestamp, and the duplicate record points to the newest job.
+- The `.error.txt`, `.error.json` and request are kept in
+  `error/_reprocessed/<date>/`.
+
+A watched folder can also be set to process repeated files again
+automatically (**Watched folders → Same file again → Process again**). Those
+jobs also get the `reprocessed` step, with `trigger=folder-setting` and the
+CC OCR service as the actor.
 
 Passwords for the TimeStamp service entered in the console are stored in
 `/data/.ccocr/secrets.json` (mode 0600); `CCOCR_TSA_USER` / `CCOCR_TSA_PASSWORD`

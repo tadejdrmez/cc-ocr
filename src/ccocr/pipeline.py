@@ -532,6 +532,10 @@ def process_batch(
         "documents": documents_report,
         "warnings": warnings,
     }
+    again = next((e for e in events if e["action"] == revlog.REPROCESSED), None)
+    if again:  # this job processes a batch again: link it to the earlier job (also in the revision log)
+        report["reprocess_of"] = {**(again.get("params") or {}), "by": (again.get("actor") or {}).get("id", ""),
+                                  "at": again["at"], "detail": again.get("detail", "")}
     reports = reports_dir or out_dir / "_reports"
     reports.mkdir(parents=True, exist_ok=True)
     report_path = reports / f"{batch_stem}.{job_id}.job-report.json"
