@@ -40,6 +40,7 @@ output:
   package: single          # single (one PDF/A-3: XML embedded + PAdES timestamp) | sidecars
   metadata: [xml, filename]
   naming: "{doctype}_{batch}_{seq}"
+  keep_input_name: true    # one document, no separator/split: keep the scanned file's name
   max_length: 120
   on_collision: suffix
   size: original           # original (scan images as they are) | compact (per-page grey/colour JPEG)

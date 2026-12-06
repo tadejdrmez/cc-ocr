@@ -122,6 +122,10 @@ SECTIONS: list[tuple[str, str, list[Field]]] = [
               [("xml", "Metadata XML"), ("filename", "Metadata in the file name")]),
         Field("output.naming", "File name pattern", "text",
               "Tokens: {doctype} {classification} {batch} {seq} {date} {profile}, plus fields from separator sheets."),
+        Field("output.keep_input_name", "Keep the scanned file's name when it is not split", "bool",
+              "When a scan becomes exactly one document (no separator sheet, no split), the PDF keeps the "
+              "scanned file's name, e.g. 'SPISAK STAVKI.tif' becomes 'SPISAK STAVKI.pdf'. Split scans use the "
+              "file name pattern. If the name already exists, the rule below applies."),
         Field("output.date_format", "Date format", "select", "",
               [("%Y-%m-%d", "2026-11-25"), ("%Y%m%d", "20261125"), ("%d.%m.%Y", "25.11.2026")]),
         Field("output.max_length", "Maximum file name length", "int", "Characters, not bytes.", min=20, max=240),

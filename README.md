@@ -36,6 +36,23 @@ With `output.package: sidecars` each document is instead four files:
 Downstream systems can read the embedded XML with any PDF library, or with
 `ccocr extract-xml file.pdf`.
 
+### Output file names
+
+- **Scan not split** (exactly one document, no separator sheet): the PDF keeps
+  the scanned file's name, spaces and diacritics included.
+  `in/SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA.tif` becomes
+  `out/SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA.pdf`. On by default;
+  `output.keep_input_name: false` (console: *Output & naming → Keep the scanned
+  file's name when it is not split*) uses the pattern for these too.
+- **Scan split** into several documents, or with a separator sheet: the
+  pattern `output.naming` (default `{doctype}_{batch}_{seq}`).
+- Characters unsafe on Windows (`\ / : * ? " < > |`) become `-`; names longer
+  than `output.max_length` are shortened.
+- Existing files are never overwritten. With `on_collision: suffix` (default)
+  the next free name gets `_2`, `_3` … (for example when the same scan is
+  processed again); `error` stops the batch instead. The job report says per
+  document where its name came from (`name_from`: `input file` or `pattern`).
+
 ### Revision log (who and what produced the document)
 
 Each document's metadata XML (schema 1.1) ends with a `<revisionLog>`: every

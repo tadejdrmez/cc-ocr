@@ -34,6 +34,7 @@ output:
   package: single
   metadata: [xml, filename]
   naming: "{doctype}_{batch}_{seq}"
+  keep_input_name: true    # one document, no separator/split: keep the scanned file's name
 
 timestamp:
   mode: http

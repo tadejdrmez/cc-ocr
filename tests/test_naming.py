@@ -32,3 +32,15 @@ def test_collision_case_insensitive(tmp_path):
     (tmp_path / "Invoice_1.pdf").write_bytes(b"x")
     assert unique_path(tmp_path, "invoice_1", (".pdf", ".xml")) == "invoice_1_2"
     assert unique_path(tmp_path, "invoice_9", (".pdf",)) == "invoice_9"
+
+
+def test_input_name_keeps_spaces_and_diacritics():
+    from ccocr.naming import input_name
+
+    assert input_name("SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA.pdf") == "SPISAK STAVKI BOLOVANJA ZA ISPLATU OSIGURANIKA"
+    assert input_name("Račun  Šentjur.tif") == "Račun Šentjur"
+    assert input_name('a:b?"c".jpg') == "a-b--c-"
+    assert input_name("scan. .pdf") == "scan"
+    assert input_name("con.tif") == "_con"
+    assert input_name("." + ".pdf") == ""
+    assert len(input_name("x" * 300 + ".pdf", max_length=60)) == 56
