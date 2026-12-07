@@ -44,7 +44,9 @@ manifest timestamp) covers it; changing one character of the log breaks the
 timestamp. Steps: `received`, `analysed` (optimise, codes, OCR, with engine
 versions), `split-proposed`, `held-for-separation`, `separation-confirmed`
 or `split-auto-accepted`, `pages-reread`, `document-assembled`,
-`metadata-embedded`, `timestamp-requested`.
+`metadata-embedded`, `timestamp-requested`; with quality control on also
+`qc-checks`, `held-for-qc`, `qc-escalated` and `qc-passed` (before
+`document-assembled`).
 
 - **Signed-in user.** When an operator confirms the separation in the console,
   the log names the person: login, display name, role, sign-in method
@@ -148,6 +150,19 @@ it on its next poll, reusing the OCR it already did, and the job report and
 metadata say "confirmed by <login>". A rejected batch moves to `error/` with
 the reason. Both are in the audit log. Reordering pages and correcting OCR
 text are not part of this version.
+
+### Quality control (optional)
+
+A profile can require a second person to check the documents against the
+paper originals before they are timestamped (`qc.mode: sample | full`, off by
+default). Batches then wait under **Quality control** for a user with the
+**QC reviewer** role, who can never be the operator who separated the same
+batch. The reviewer passes each document, or fails it with a reason and sends
+the batch back to separation or to rescan (error folder, *Process again*).
+Automatic checks flag blank, skewed, low-resolution, low-confidence and
+colourless pages first. In sample mode, one failed document sends the whole
+batch to full review. The result goes into each PDF's revision log before the
+timestamp. See [docs/quality-control.md](docs/quality-control.md).
 
 Passwords for the TimeStamp service entered in the console are stored in
 `/data/.ccocr/secrets.json` (mode 0600); `CCOCR_TSA_USER` / `CCOCR_TSA_PASSWORD`

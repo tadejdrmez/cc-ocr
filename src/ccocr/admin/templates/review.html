@@ -21,7 +21,7 @@
         <div id="changes" class="small"></div>
         <div class="f"><label for="note">{{ _("Note (optional, goes into the audit log)") }}</label><input id="note" name="note" maxlength="500"></div>
         <button class="btn pri">{{ _("Confirm split and release") }}</button>
-        <div class="muted small">{{ _("Confirmed as") }} {{ login }}. {{ _("The documents are written and timestamped on the watcher's next poll.") }}</div></div>
+        <div class="muted small">{{ _("Confirmed as") }} {{ login }}. {% if plan.profile.raw.qc and plan.profile.raw.qc.mode in ("sample", "full") %}{{ _("Quality control is on for this profile: the batch then waits for a QC reviewer before anything is written.") }}{% else %}{{ _("The documents are written and timestamped on the watcher's next poll.") }}{% endif %}</div></div>
     </form>
     <form class="card" method="post" action="/review/{{ job|urlencode }}/reject">
       <div class="hd">{{ _("Reject batch") }}</div>
