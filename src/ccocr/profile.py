@@ -149,6 +149,8 @@ def load_profile(source: str | Path | dict[str, Any] | None) -> Profile:
         raise ProfileError("output.package must be 'single' or 'sidecars'")
     if raw["timestamp"]["mode"] not in {"openssl-local", "http", "none"}:
         raise ProfileError("timestamp.mode must be openssl-local, http or none")
+    if raw["qc"]["mode"] is False or raw["qc"]["mode"] is None:  # YAML reads a bare `off` as false
+        raw["qc"]["mode"] = "off"
     if raw["qc"]["mode"] not in {"off", "sample", "full"}:
         raise ProfileError("qc.mode must be off, sample or full")
     if not 1 <= int(raw["qc"]["sample_percent"]) <= 100:

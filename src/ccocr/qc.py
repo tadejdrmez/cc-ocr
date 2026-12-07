@@ -5,7 +5,7 @@ someone other than the person who scanned and separated the batch ("four eyes").
 CC OCR offers it per profile and keeps it **off by default**::
 
     qc:
-      mode: off            # off | sample | full
+      mode: "off"          # off | sample | full (quoted: a bare off is YAML false)
       sample_percent: 10   # sample mode: share of each batch's documents checked
       max_skew_deg: 2.0    # automatic check: pages skewed more than this are flagged
       require_colour: false  # automatic check: flag pages scanned without colour

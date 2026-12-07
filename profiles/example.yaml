@@ -51,5 +51,5 @@ timestamp:
 # Quality control by a second person before the timestamp (docs/quality-control.md).
 # off (default) | sample | full
 qc:
-  mode: off
+  mode: "off"              # quoted: a bare off is read as false
   sample_percent: 10
