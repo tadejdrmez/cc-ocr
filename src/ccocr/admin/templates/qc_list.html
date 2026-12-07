@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Quality control") }}{% endblock %}{% block heading %}{{ _("Quality control") }}{% endblock %}
+{% block content %}
+{% if role_note %}<div class="banner warn">{{ _("Quality control needs the QC reviewer role. Ask an administrator to give it to a user who did not separate the batch.") }}</div>{% endif %}
+<div class="card"><div class="hd">{{ _("Waiting for quality control") }} {% set waiting = jobs|selectattr("state", "equalto", "qc")|list %}{% if waiting %}<span class="pill warn">{{ waiting|length }}</span>{% endif %}</div>
+  <div class="bd muted small">{{ _("These batches come from profiles with quality control on. Check the documents against the paper originals, then pass the batch or send it back. Nothing is timestamped or written to the output folder until it passes.") }}</div>
+  <div class="scroll"><table class="t">
+  <tr><th>{{ _("Batch") }}</th><th>{{ _("Profile") }}</th><th>{{ _("Check") }}</th><th class="num">{{ _("To check") }}</th><th>{{ _("Separated by") }}</th><th>{{ _("Status") }}</th><th>{{ _("Since") }}</th><th></th></tr>
+  {% for j in jobs %}<tr>
+    <td class="mono">{{ j.name }}</td><td>{{ j.profile or "" }}</td>
+    <td>{{ _("Full") if j.qc_mode == "full" else _("Sample") ~ " " ~ j.qc_percent ~ " %" }}{% if j.qc_escalated %} <span class="pill bad">{{ _("sample failed") }}</span>{% endif %}</td>
+    <td class="num">{{ j.qc_selected }} / {{ j.documents }}</td>
+    <td>{{ j.separated_by or _("automatic") }}</td>
+    <td>{% if j.state == "qc" %}<span class="pill warn">{{ _("Waiting") }}</span>{% if j.qc_flagged %} <span class="pill bad">{{ j.qc_flagged }} {{ _("flagged pages") }}</span>{% endif %}
+        {% else %}<span class="pill ok">{{ _("Decided, being applied") }}</span>{% endif %}</td>
+    <td class="muted">{{ j.at }}</td>
+    <td>{% if j.state == "qc" and can_qc %}{% if j.separated_by and j.separated_by == login %}<span class="muted small">{{ _("You separated this batch") }}</span>{% else %}<a class="btn sm pri" href="/qc/{{ j.job|urlencode }}">{{ _("Check") }}</a>{% endif %}{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="8" class="muted">{{ _("No batches are waiting.") }}</td></tr>{% endfor %}
+  </table></div></div>
+{% endblock %}

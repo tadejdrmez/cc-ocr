@@ -10,6 +10,7 @@
     <td class="mono">{{ j.name }}</td><td>{{ j.profile or "" }}</td>
     <td class="num">{{ j.pages or "" }}</td><td class="num">{{ j.documents or "" }}</td>
     <td>{% if j.state == "ready" %}<span class="pill warn">{{ _("Waiting") }}</span>{% if j.flags %} <span class="pill bad">{{ j.flags }} {{ _("flagged") }}</span>{% endif %}
+        {% elif j.state in ("qc", "qc-submitted") %}<span class="pill">{{ _("In quality control") }}</span>
         {% elif j.state == "released" %}<span class="pill ok">{{ _("Released, being written") }}</span>
         {% elif j.state == "analysing" %}<span class="pill">{{ _("Being analysed") }}</span>
         {% elif j.state == "failed" %}<span class="pill bad" title="{{ j.error }}">{{ _("Analysis failed") }}</span>

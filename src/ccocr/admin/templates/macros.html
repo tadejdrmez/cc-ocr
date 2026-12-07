@@ -7,7 +7,7 @@
   {% else %}
     <label for="{{ f.key }}">{{ _(f.label) }}</label>
     {% if f.kind == 'select' %}
-      <select id="{{ f.key }}" name="{{ f.key }}">{% for val, lab in field_options(f) %}<option value="{{ val }}" {{ 'selected' if v == val }}>{{ lab }}</option>{% endfor %}</select>
+      <select id="{{ f.key }}" name="{{ f.key }}" data-initial="{{ v }}">{% for val, lab in field_options(f) %}<option value="{{ val }}" {{ 'selected' if v == val }}>{{ lab }}</option>{% endfor %}</select>
     {% elif f.kind == 'multi' %}
       <div class="checks">{% for val, lab in field_options(f) %}<label class="check"><input type="checkbox" name="{{ f.key }}" value="{{ val }}" {{ 'checked' if v and val in v }}> {{ lab }}</label>{% endfor %}</div>
     {% elif f.kind == 'langs' %}

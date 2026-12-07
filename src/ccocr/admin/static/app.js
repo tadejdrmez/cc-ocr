@@ -53,7 +53,10 @@
   // Reason box appears when a field that needs a justification changes
   document.querySelectorAll('[data-reason-for]').forEach(function (box) {
     var input = document.querySelector('[name="' + box.dataset.reasonFor + '"]');
-    function upd() { box.hidden = input.checked === (input.dataset.initial === '1'); }
+    function upd() {
+      box.hidden = input.type === 'checkbox' ? input.checked === (input.dataset.initial === '1')
+        : input.value === input.dataset.initial;
+    }
     input.addEventListener('change', upd); upd();
   });
   // Confirm buttons (no browser dialogs): first click arms, second click submits

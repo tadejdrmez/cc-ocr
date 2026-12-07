@@ -67,6 +67,14 @@ DEFAULTS: dict[str, Any] = {
         # compact only: resolution of stored colour/grey images (0 = keep the scan's resolution)
         "compact_dpi": 0,
     },
+    # Quality control by a second person before the timestamp (qc.py). Off by default;
+    # sample = a share of each batch's documents, full = every document.
+    "qc": {
+        "mode": "off",
+        "sample_percent": 10,
+        "max_skew_deg": 2.0,
+        "require_colour": False,
+    },
     "timestamp": {
         "mode": "openssl-local",  # openssl-local | http | none
         "url": "",
@@ -141,6 +149,12 @@ def load_profile(source: str | Path | dict[str, Any] | None) -> Profile:
         raise ProfileError("output.package must be 'single' or 'sidecars'")
     if raw["timestamp"]["mode"] not in {"openssl-local", "http", "none"}:
         raise ProfileError("timestamp.mode must be openssl-local, http or none")
+    if raw["qc"]["mode"] not in {"off", "sample", "full"}:
+        raise ProfileError("qc.mode must be off, sample or full")
+    if not 1 <= int(raw["qc"]["sample_percent"]) <= 100:
+        raise ProfileError("qc.sample_percent must be between 1 and 100")
+    if not 0 <= float(raw["qc"]["max_skew_deg"]) <= 45:
+        raise ProfileError("qc.max_skew_deg must be between 0 and 45")
     known = {"qr-separator", "blank-page", "text-rule", "fixed-count", "barcode"}
     for p in raw["split"]["proposals"]:
         if p not in known:

@@ -43,6 +43,14 @@ HELD = "held-for-separation"          # waits for an operator on the separation 
 CONFIRMED = "separation-confirmed"    # operator confirmed (or changed) the separation
 AUTO_ACCEPTED = "split-auto-accepted" # profile allows automatic acceptance; no operator
 PAGES_REREAD = "pages-reread"         # pages turned by the operator were OCR'd again
+# Quality control (optional per profile, see qc.py)
+QC_CHECKS = "qc-checks"               # automatic page checks (blank, skew, resolution, OCR confidence, colour)
+QC_HELD = "held-for-qc"               # waits for a QC reviewer; which documents are in the sample
+QC_ESCALATED = "qc-escalated"         # a sampled document failed: the whole batch goes to full review
+QC_PASSED = "qc-passed"               # per document: checked and passed, or covered by a passed sample
+QC_FAILED = "qc-failed"               # per document, when QC sends the batch back
+QC_RETURNED = "qc-returned-to-separation"
+QC_REJECTED = "qc-rejected-for-rescan"  # batch moved to error/ for "Process again" (QC report only)
 ASSEMBLED = "document-assembled"      # searchable PDF/A written
 METADATA = "metadata-embedded"        # metadata XML attached to the PDF (single-file package)
 TS_REQUESTED = "timestamp-requested"  # last step inside the document; the token's genTime follows

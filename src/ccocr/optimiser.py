@@ -33,7 +33,8 @@ class OptimisedPage:
     ink_ratio: float
     is_blank: bool
     low_dpi: bool
-    deskew_deg: float = 0.0
+    deskew_deg: float = 0.0  # rotation applied to the page image (black-and-white page image only)
+    skew_deg: float = 0.0  # skew detected on the scan, applied or not (quality control check)
     steps: list[str] = field(default_factory=list)
 
 
@@ -165,10 +166,11 @@ def optimise(img: Image.Image, dpi: float, settings: dict[str, Any]) -> Optimise
         if removed:
             steps.append("border removal: dark edges painted white")
 
-    deskew_deg = 0.0
+    deskew_deg = skew_deg = 0.0
     use_optimised_pdf = settings.get("pdf_image", "original") == "optimised"
     if settings.get("deskew", True):
         angle = estimate_skew(binary, float(settings.get("max_deskew_deg", 10)))
+        skew_deg = angle
         if abs(angle) >= 0.2:
             if use_optimised_pdf:
                 gray = _rotate(gray, angle)
@@ -196,5 +198,6 @@ def optimise(img: Image.Image, dpi: float, settings: dict[str, Any]) -> Optimise
         is_blank=is_blank,
         low_dpi=low_dpi,
         deskew_deg=deskew_deg,
+        skew_deg=round(skew_deg, 2),
         steps=steps,
     )

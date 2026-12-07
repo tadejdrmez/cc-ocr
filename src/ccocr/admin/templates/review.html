@@ -6,6 +6,7 @@
   <span>{{ plan.pages|length }} {{ _("pages") }}</span><span>{{ _("Held") }} {{ plan.held_at|replace("T", " ") }}</span>
   <span class="muted">{{ _("Click between pages to start or join a document. Click a page to see it large with its OCR text.") }}</span>
 </div>
+{% if plan.qc_returned %}<div class="banner bad">{{ _("Sent back by quality control") }} ({{ plan.qc_returned.by }}, {{ plan.qc_returned.at|replace("T", " ") }}): {{ plan.qc_returned.reasons|join("; ") }}{% if plan.qc_returned.note %} · {{ plan.qc_returned.note }}{% endif %}</div>{% endif %}
 <div class="sep" id="sep" data-job="{{ job }}">
   <div class="sep-strip card"><div class="hd">{{ _("Documents") }} <span class="pill" id="sum"></span><span class="sp"></span><span class="muted small">{{ _("○ proposed split · click the line between two pages to split or join · ← → pages, R turn, X leave out") }}</span></div><div class="bd" id="strip"></div></div>
   <div class="sep-side">
