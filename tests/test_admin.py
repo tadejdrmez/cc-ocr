@@ -372,3 +372,74 @@ def test_process_again_from_errors(client):
     assert "old.pdf" in r.text and "Process selected again" not in r.text
     r = client.post("/jobs/errors/reprocess", data={"csrf": tok, "all": "duplicates", "reason": "x"}, follow_redirects=True)
     assert "needs the Administrator or Operator role" in r.text and not (edir / "old.pdf.reprocess.json").exists()
+def _qc_job(data_dir, separated_by="ana"):
+    import json
+
+    d = _held_job(data_dir, "20261207-100000-scan")
+    plan = json.loads((d / "plan.json").read_text())
+    plan["pages"][1]["qc_flags"] = ["skewed 3.1°"]
+    plan.update(status="qc", separation={"action": "confirm", "by": separated_by, "documents": plan["documents"]},
+                qc={"mode": "full", "configured_mode": "full", "sample_percent": 10, "escalated": False, "results": {},
+                    "documents": [{"pages": [0, 1], "doctype": "invoice", "classification": "", "flagged_pages": [2],
+                                   "selected": True, "why": "full review"},
+                                  {"pages": [2, 3], "doctype": "invoice", "classification": "", "flagged_pages": [],
+                                   "selected": True, "why": "full review"}]})
+    (d / "plan.json").write_text(json.dumps(plan))
+    return d
+
+
+def _login_as(client, login, roles):
+    from ccocr.admin.security import hash_password
+
+    client.app.state.store.add_user(login, login.title(), hash_password(PW), roles, must_change=False)
+    client.post("/logout", data={"csrf": client.token})
+    r = client.post("/login", data={"csrf": _csrf(client.get("/login").text), "login": login, "password": PW}, follow_redirects=True)
+    client.token = _csrf(r.text)
+    return client
+
+
+def test_qc_needs_reviewer_role_and_another_person_than_the_operator(client):
+    d = _qc_job(client.data_dir)
+    # the administrator alone cannot do quality control
+    r = client.get(f"/qc/{d.name}", follow_redirects=True)
+    assert r.url.path == "/qc" and "QC reviewer role" in r.text
+    # the operator who separated the batch cannot check it, even with the reviewer role
+    c = _login_as(client, "ana", ["operator", "reviewer"])
+    r = c.get(f"/qc/{d.name}", follow_redirects=True)
+    assert r.url.path == "/qc" and "You separated this batch" in r.text
+    assert not (d / "qc.json").exists()
+
+
+def test_reviewer_passes_or_fails_with_reason(client):
+    import json
+
+    d = _qc_job(client.data_dir)
+    c = _login_as(client, "rea", ["reviewer"])
+    r = c.get("/qc")
+    assert f'href="/qc/{d.name}"' in r.text
+    r = c.get(f"/qc/{d.name}")
+    assert r.status_code == 200 and "skewed 3.1°" in r.text
+    assert c.get(f"/review/{d.name}/page/1.jpg").status_code == 200
+    r = c.post(f"/qc/{d.name}", data={"csrf": c.token, "result_0": "fail", "reason_0": "", "result_1": "pass",
+                                      "route": "rescan"}, follow_redirects=True)
+    assert "write why it failed" in r.text and not (d / "qc.json").exists()
+    r = c.post(f"/qc/{d.name}", data={"csrf": c.token, "result_0": "pass"}, follow_redirects=True)
+    assert "Check document(s) 2 first" in r.text
+    r = c.post(f"/qc/{d.name}", data={"csrf": c.token, "result_0": "pass", "result_1": "pass", "note": "ok"},
+               follow_redirects=True)
+    assert "passed quality control" in r.text
+    dec = json.loads((d / "qc.json").read_text())
+    assert dec["by"] == "rea" and dec["results"] == {"0": {"result": "pass", "reason": ""}, "1": {"result": "pass", "reason": ""}}
+    assert c.app.state.store.audit_rows(user="rea")[0]["action"] == "Pass quality control"
+
+
+def test_turning_qc_off_needs_reason(client):
+    client.post("/profiles/new", data={"csrf": client.token, "name": "qcp"})
+    assert "Quality control before the timestamp" in client.get("/profiles/qcp?tab=qc").text
+    form = {"csrf": client.token, "qc.mode": "full", "qc.sample_percent": "10", "qc.max_skew_deg": "2"}
+    r = client.post("/profiles/qcp/section/qc", data=form, follow_redirects=True)
+    assert "Saved in draft" in r.text
+    r = client.post("/profiles/qcp/section/qc", data={**form, "qc.mode": "sample"}, follow_redirects=True)
+    assert "needs a reason" in r.text
+    r = client.post("/profiles/qcp/section/qc", data={**form, "qc.mode": "off", "reason": "pilot ended"}, follow_redirects=True)
+    assert "Saved in draft" in r.text

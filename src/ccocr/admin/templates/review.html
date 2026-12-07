@@ -6,6 +6,7 @@
   <span>{{ plan.pages|length }} {{ _("pages") }}</span><span>{{ _("Held") }} {{ plan.held_at|replace("T", " ") }}</span>
   <span class="muted">{{ _("Click between pages to start or join a document. Click a page to see it large with its OCR text.") }}</span>
 </div>
+{% if plan.qc_returned %}<div class="banner bad">{{ _("Sent back by quality control") }} ({{ plan.qc_returned.by }}, {{ plan.qc_returned.at|replace("T", " ") }}): {{ plan.qc_returned.reasons|join("; ") }}{% if plan.qc_returned.note %} · {{ plan.qc_returned.note }}{% endif %}</div>{% endif %}
 <div class="sep" id="sep" data-job="{{ job }}">
   <div class="sep-strip card"><div class="hd">{{ _("Documents") }} <span class="pill" id="sum"></span><span class="sp"></span><span class="muted small">{{ _("○ proposed split · click the line between two pages to split or join · ← → pages, R turn, X leave out") }}</span></div><div class="bd" id="strip"></div></div>
   <div class="sep-side">
@@ -28,7 +29,7 @@
         </fieldset>
         <div class="f"><label for="note">{{ _("Note (optional, goes into the audit log)") }}</label><input id="note" name="note" maxlength="500"></div>
         <button class="btn pri">{{ _("Confirm split and release") }}</button>
-        <div class="muted small">{{ _("Confirmed as") }} {{ login }}. {{ _("The documents are written and timestamped on the watcher's next poll.") }}</div></div>
+        <div class="muted small">{{ _("Confirmed as") }} {{ login }}. {% if plan.profile.raw.qc and plan.profile.raw.qc.mode in ("sample", "full") %}{{ _("Quality control is on for this profile: the batch then waits for a QC reviewer before anything is written.") }}{% else %}{{ _("The documents are written and timestamped on the watcher's next poll.") }}{% endif %}</div></div>
     </form>
     <form class="card" method="post" action="/review/{{ job|urlencode }}/reject">
       <div class="hd">{{ _("Reject batch") }}</div>

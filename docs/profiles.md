@@ -102,6 +102,22 @@ Installed Tesseract packs: slv, hrv, srp, srp_latn, bos, sqi, eng, osd.
 
 *Profile → Output & naming*
 
+### `qc` (quality control, optional)
+
+A second person checks the documents against the paper originals before they
+are timestamped. Off by default. The whole process is described in
+[quality-control.md](quality-control.md).
+
+| Key | Default | Recommended / notes |
+| --- | --- | --- |
+| `mode` | off | `full` for records of legal significance and before originals are destroyed; `sample` for routine records. Turning it off or down needs a reason (audited). Quote it in YAML (`"off"`). |
+| `sample_percent` | 10 | Sample mode: share of each batch's documents checked (at least one). Flagged documents are always checked; one failure sends the batch to full review. |
+| `max_skew_deg` | 2.0 | Pages skewed more than this are flagged for the reviewer. |
+| `require_colour` | false | true: flag pages scanned in black and white or grey (signature and stamp colours lost). |
+
+Only a user with the **QC reviewer** role checks, and never the operator who
+separated the same batch.
+
 ### `timestamp`
 
 | Key | Default | Recommended / notes |
@@ -181,7 +197,8 @@ Each output PDF/A-3 carries its conversion documentation and is sealed:
   associated file (`/AFRelationship /Data`): source SHA-256, profile and
   version, document type, classification, engines and versions.
 - **Revision log** inside it: every step with time and actor (signed-in
-  operator, or `cc-ocr-watcher` with the profile version and its publisher).
+  operator, or `cc-ocr-watcher` with the profile version and its publisher),
+  and with quality control on, the QC reviewer and result.
 - **PAdES document timestamp** (RFC 3161, `ETSI.RFC3161`) from the cc-ca
   TimeStamp service over the whole file, including XML and log.
 - **e-seal "cc-ocr"** from cc-ca: Phase 2.
@@ -194,8 +211,9 @@ Each output PDF/A-3 carries its conversion documentation and is sealed:
 | Reliable conversion, conversion documentation | ZVDAGA Art. 9–10 | Image decisions per page, confidence flags, revision log, job report |
 | Register of converted units, documented method | UVDAG Art. 14 | Job ID, source hash, versioned published profiles |
 | Accountable person | ZVDAGA Art. 31 with confirmed internal rules | Named operator (`auto_accept: false`) |
+| Check of the conversion by a second person | ZVDAGA Art. 9–10, internal rules | `qc.mode: sample` or `full`: named QC reviewer in the revision log, before the timestamp |
 
 eIDAS does not regulate scanning itself; the workflow, QC and originals come
 from ZVDAGA, UVDAG, P-ETZ and the internal rules, which should name one
-published profile per record class. Open gaps: scanner fields, a separate QC
-step, retention and case number, eArchive receipt, originals log.
+published profile per record class. Open gaps: retention and case number,
+eArchive receipt, originals log.

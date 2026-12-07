@@ -90,6 +90,21 @@ SECTIONS: list[tuple[str, str, list[Field]]] = [
               "Off by default: batches wait for an operator to confirm the split. Turning it on needs a reason and is audited. Not needed when no split proposals are selected.",
               audited_reason=True),
     ]),
+    ("qc", "Quality control", [
+        Field("qc.mode", "Quality control before the timestamp", "select",
+              "Off by default. With Sample or Full, a user with the QC reviewer role (never the operator who separated "
+              "the batch) checks the documents against the paper originals before they are timestamped and written. "
+              "Turning it off or from Full to Sample needs a reason and is audited.",
+              [("off", "Off"), ("sample", "Sample (a share of each batch)"), ("full", "Full (every document)")],
+              audited_reason=True),
+        Field("qc.sample_percent", "Sample size (%)", "int",
+              "Share of each batch's documents checked in Sample mode (at least one). Documents with flagged pages "
+              "are always checked. A failed document sends the whole batch to full review.", min=1, max=100),
+        Field("qc.max_skew_deg", "Automatic check: maximum skew (°)", "float",
+              "Pages skewed more than this are flagged for the reviewer.", min=0, max=45),
+        Field("qc.require_colour", "Automatic check: pages must be scanned in colour", "bool",
+              "Flags pages scanned in black and white or grey, where signature and stamp colours are lost."),
+    ]),
     ("output", "Output & naming", [
         Field("output.package", "Output package", "select", "",
               [("single", "One PDF/A-3 per document (XML embedded, PDF timestamp)"),

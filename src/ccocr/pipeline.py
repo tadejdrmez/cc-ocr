@@ -197,6 +197,15 @@ def confirmed_event(decision: dict[str, Any], n_docs: int, n_removed: int) -> di
     )
 
 
+def auto_accepted_event(profile: Profile, actor: dict[str, str]) -> dict[str, Any]:
+    pv = profile.raw.get("config_version")
+    return revlog.event(
+        revlog.AUTO_ACCEPTED, actor,
+        f"split accepted automatically as allowed by profile {profile.name}"
+        + (f" v{pv}" if pv else "") + "; no operator confirmed this batch",
+        profile=profile.name, profileVersion=pv, profilePublishedBy=profile.raw.get("config_published_by"))
+
+
 def process_batch(
     batch: Path,
     profile: Profile,
@@ -212,6 +221,8 @@ def process_batch(
     events: list[dict[str, Any]] | None = None,
     actor: dict[str, str] | None = None,
     capture: dict[str, Any] | None = None,
+    qc_docs: list[dict[str, Any]] | None = None,
+    qc_summary: dict[str, Any] | None = None,
     log: Log = lambda m: None,
 ) -> dict[str, Any]:
     """Process one batch. ``results`` (from :func:`analyse_batch`) skips the analysis;
@@ -223,7 +234,10 @@ def process_batch(
 
     ``capture`` holds who scanned the batch (and when, on which scanner) and who did the
     OCR (and when), as entered by a person; the operator's decision may carry it too
-    (``decision["capture"]``). See :func:`revlog.clean_capture`."""
+    (``decision["capture"]``). See :func:`revlog.clean_capture`.
+
+    ``qc_docs`` (quality control, see ``qc.py``) has one record per planned document, in
+    order: its QC result and the log entries that go into that document only."""
     started = datetime.now(timezone.utc).astimezone()
     job_id = job_id or started.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -248,13 +262,8 @@ def process_batch(
             events.append(confirmed_event(decision, len(plan.documents), len(plan.removed_pages)))
     elif confirmed_by is not None:
         events.append(revlog.event(revlog.CONFIRMED, revlog.user(confirmed_by), "separation confirmed"))
-    else:
-        pv = profile.raw.get("config_version")
-        events.append(revlog.event(
-            revlog.AUTO_ACCEPTED, svc,
-            f"split accepted automatically as allowed by profile {profile.name}"
-            + (f" v{pv}" if pv else "") + "; no operator confirmed this batch",
-            profile=profile.name, profileVersion=pv, profilePublishedBy=profile.raw.get("config_published_by")))
+    elif not any(e["action"] == revlog.AUTO_ACCEPTED for e in events):
+        events.append(auto_accepted_event(profile, svc))
     if capture is None and decision is not None:
         capture = decision.get("capture")
     capture = revlog.clean_capture(capture) if capture else {}
@@ -359,7 +368,9 @@ def process_batch(
             except PdfaWarning as w:
                 pdfa_status = "written; PDF/A validity not confirmed"
                 flags.append(f"PDF/A conversion warning: {w}")
-            doc_events = [revlog.event(
+            qc_rec = qc_docs[seq - 1] if qc_docs and seq - 1 < len(qc_docs) else None
+            doc_events = list(qc_rec["events"]) if qc_rec else []
+            doc_events += [revlog.event(
                 revlog.ASSEMBLED, svc, f"searchable {pdfa.upper()} with {len(asm)} page(s) from batch pages {_page_ranges(doc.pages)}",
                 pdfa=pdfa, status=pdfa_status, pages=len(asm), batchPages=_page_ranges(doc.pages),
                 pageImage=profile["optimiser"]["pdf_image"], size=out_cfg.get("size", "original"),
@@ -497,6 +508,7 @@ def process_batch(
                     "integrity": integrity,
                     "review_flags": flags,
                     "validation": "auto-accepted" if auto else f"confirmed by {confirmed_by}",
+                    "qc": ({k: v for k, v in qc_rec.items() if k != "events"} if qc_rec else None),
                     # the embedded log plus the timestamp result (server-side copy, spec 9.1)
                     "revision_log": doc_log,
                     "operators": revlog.operators(doc_log),
@@ -552,6 +564,7 @@ def process_batch(
             "operator": ({k: v for k, v in decision.items() if k != "documents"} if decision else None),
         },
         "documents": documents_report,
+        "qc": qc_summary,
         "warnings": warnings,
     }
     again = next((e for e in events if e["action"] == revlog.REPROCESSED), None)

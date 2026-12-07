@@ -12,6 +12,8 @@
     {% if d.timestamp and d.timestamp.verified %}<span class="pill ok">{{ _("timestamp verified") }}</span>{% elif d.timestamp and d.timestamp.error %}<span class="pill bad">{{ _("timestamp failed") }}</span>{% endif %}
     {% for fl in d.review_flags %}<span class="pill warn">{{ fl }}</span>{% endfor %}</div>{% endfor %}</td></tr>
   {% if rep.split %}<tr><td>{{ _("Split") }}</td><td>{{ rep.split.proposals|length }} {{ _("proposal(s)") }} · {{ _("auto-accepted") if rep.split.auto_accepted else _("confirmed by operator") }}</td></tr>{% endif %}
+  {% if rep.qc %}<tr><td>{{ _("Quality control") }}</td><td>{{ _("full review") if rep.qc.mode == "full" else _("sample") ~ " " ~ rep.qc.sample_percent ~ " %" }}{% if rep.qc.escalated %} ({{ _("escalated after a failed sample") }}){% endif %}
+    · {{ rep.qc.checked }} / {{ rep.qc.documents }} {{ _("checked") }} · {{ _("passed by") }} <b>{{ rep.qc.reviewer }}</b> {{ rep.qc.at|replace("T", " ") }}{% if rep.qc.note %} · {{ rep.qc.note }}{% endif %}</td></tr>{% endif %}
   {% if rep.warnings %}<tr><td>{{ _("Warnings") }}</td><td>{% for w in rep.warnings %}<div class="pill warn">{{ w }}</div> {% endfor %}</td></tr>{% endif %}
 </table></div></div>
 {% for d in rep.documents if d.revision_log %}

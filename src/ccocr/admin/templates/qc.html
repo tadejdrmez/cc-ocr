@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ plan.batch_name }} · {{ _("Quality control") }}{% endblock %}{% block heading %}{{ _("Quality control") }} <span class="mono">{{ plan.batch_name }}</span>{% endblock %}
+{% block content %}
+<div class="banner" style="display:flex;gap:14px;flex-wrap:wrap">
+  <span>{{ _("Profile") }} <b>{{ plan.profile.name }}</b></span><span>{{ _("Folder") }} <b>{{ plan.folder }}</b></span>
+  <span>{{ q.documents|length }} {{ _("documents") }}, {{ plan.pages|length }} {{ _("pages") }}</span>
+  <span>{{ _("Separated by") }} <b>{{ (plan.separation or {}).by or _("automatic split") }}</b></span>
+  <span><b>{{ selection }}</b></span>
+</div>
+{% if q.escalated %}<div class="banner bad">{{ _("A document in the sample failed, so every document of this batch must now be checked. Results already given are filled in.") }}</div>{% endif %}
+<div class="banner muted small">{{ _("Compare each document with the paper original: all pages present and in order, legible, nothing cut off, signatures and stamps visible, correct document type. Pages marked by the automatic checks are outlined in red.") }}</div>
+<form method="post" action="/qc/{{ job|urlencode }}" class="col">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for d in q.documents %}{% set i = loop.index0 %}{% set prev = q.results.get(i|string) %}
+<div class="card" {% if not d.selected %}style="opacity:.75"{% endif %}>
+  <div class="hd">{{ _("Document") }} {{ loop.index }} · {{ d.doctype or plan.profile.raw.document_type }}{% if d.classification %} · {{ d.classification }}{% endif %} · {{ d.pages|length }} {{ _("page(s)") }}
+    <span class="sp"></span>{% if d.selected %}<span class="pill warn">{{ _(d.why) }}</span>{% else %}<span class="pill n">{{ _("not in the sample") }}</span>{% endif %}
+    {% if d.flagged_pages %}<span class="pill bad">{{ _("flagged pages") }} {{ d.flagged_pages|join(", ") }}</span>{% endif %}</div>
+  <div class="pages">{% for p in d.pages %}{% set pg = plan.pages[p] %}
+    <a class="pg" href="/review/{{ job|urlencode }}/page/{{ p + 1 }}.jpg?size=l" target="_blank" rel="noopener" {% if pg.qc_flags %}style="border-color:var(--bad)" title="{{ pg.qc_flags|join('; ') }}"{% endif %}>
+      <div class="im"><img loading="lazy" src="/review/{{ job|urlencode }}/page/{{ p + 1 }}.jpg" alt="{{ _('Page') }} {{ p + 1 }}"></div>
+      <div class="n">{{ p + 1 }}{% for f in pg.qc_flags %} <i class="b">{{ f }}</i>{% endfor %}</div></a>
+  {% endfor %}</div>
+  <div class="bd row" style="gap:14px;flex-wrap:wrap">
+    <label class="check"><input type="radio" name="result_{{ i }}" value="pass" {{ 'checked' if prev and prev.result == 'pass' }} {{ 'required' if d.selected }}> {{ _("Pass") }}</label>
+    <label class="check"><input type="radio" name="result_{{ i }}" value="fail" {{ 'checked' if prev and prev.result == 'fail' }}> {{ _("Fail") }}</label>
+    <input name="reason_{{ i }}" maxlength="300" style="flex:1;min-width:240px" value="{{ prev.reason if prev else '' }}" placeholder="{{ _('Reason if it fails, e.g. page 3 missing, signature cut off, wrong type') }}" aria-label="{{ _('Reason') }}">
+  </div>
+</div>
+{% endfor %}
+<div class="card"><div class="hd">{{ _("Decision") }}</div><div class="bd col">
+  <div class="f"><label>{{ _("If a document fails") }}</label>
+    <div class="checks">
+      {% if q.mode == "sample" %}<label class="check"><input type="radio" name="route" value="" checked> {{ _("Check every document of the batch first (full review)") }}</label>{% endif %}
+      <label class="check"><input type="radio" name="route" value="separation" {{ 'checked' if q.mode == 'full' }}> {{ _("Back to separation (wrong split, page order or document type)") }}</label>
+      <label class="check"><input type="radio" name="route" value="rescan"> {{ _("Rescan (image quality, missing pages): the batch goes to the error folder for Process again") }}</label>
+    </div></div>
+  <div class="f"><label for="note">{{ _("Note (optional, goes into the revision log)") }}</label><input id="note" name="note" maxlength="500"></div>
+  <button class="btn pri">{{ _("Submit quality control") }}</button>
+  <div class="muted small">{{ _("Checked as") }} {{ login }}. {{ _("If every checked document passes, the documents are written and timestamped on the watcher's next poll, with your check in their revision log.") }}</div>
+</div></div>
+</form>
+{% endblock %}

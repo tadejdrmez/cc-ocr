@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import __version__, revlog
+from .. import __version__, qc, revlog
 from ..naming import NamingError, build_name
 from ..profile import ProfileError
 from ..rules import PageContext, RuleError, compile_rule
@@ -39,7 +39,7 @@ from .security import check_password, hash_password, new_token, password_problem
 from .store import FOLDER_DEFAULTS, ROLES, Store, now_iso, profile_yaml
 
 HERE = Path(__file__).parent
-ROLE_LABELS = {"admin": "Administrator", "operator": "Operator", "reviewer": "Reviewer"}
+ROLE_LABELS = {"admin": "Administrator", "operator": "Operator", "reviewer": "QC reviewer"}
 LOCK_AFTER = 5
 LOCK_MINUTES = 5
 
@@ -150,7 +150,9 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
         def count(d: str, pattern: str = "*") -> int:
             p = root / d
             return sum(1 for x in p.glob(pattern) if x.is_file() and not x.name.endswith(NOTE_SUFFIXES)) if p.exists() else 0
-        return {"review": len([j for j in review_jobs() if j["state"] in ("ready", "legacy")]),
+        jobs_ = review_jobs()
+        return {"review": len([j for j in jobs_ if j["state"] in ("ready", "legacy")]),
+                "qc": len([j for j in jobs_ if j["state"] == "qc"]),
                 "error": count("error"), "processing": count("processing")}
 
     # -- operator separation (review/<job>/, written by the watcher; see ccocr/review.py) --
@@ -163,9 +165,12 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             plan = json.loads((d / "plan.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return "analysing", {}
+        status = plan.get("status", "analysing")
+        if status == "qc":
+            return ("qc-submitted" if (d / qc.DECISION).exists() or (d / qc.TAKEN).exists() else "qc"), plan
         if (d / "decision.json").exists() or (d / "decision.taken.json").exists():
             return "released", plan
-        return plan.get("status", "analysing"), plan
+        return status, plan
 
     def review_jobs() -> list[dict[str, Any]]:
         rd = review_dir()
@@ -183,11 +188,28 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
                         "profile": (plan.get("profile") or {}).get("name", ""), "folder": plan.get("folder", ""),
                         "pages": len(plan.get("pages") or []), "documents": len(plan.get("documents") or []),
                         "flags": sum(1 for pg in plan.get("pages") or [] if pg.get("flags")), "error": plan.get("error", "")})
+            q = plan.get("qc")
+            if q:
+                out[-1].update(documents=len(q["documents"]), qc_mode=q["mode"], qc_percent=q["sample_percent"],
+                               qc_escalated=q.get("escalated"), qc_selected=sum(1 for x in q["documents"] if x["selected"]),
+                               qc_flagged=sum(len(x["flagged_pages"]) for x in q["documents"]),
+                               separated_by=(plan.get("separation") or {}).get("by", ""))
         return out
 
     def can_separate(u: sqlite3.Row) -> bool:
         r = roles_of(u)
         return "operator" in r or ("admin" in r and not store.get("system")["separation_of_duties"])
+
+    def can_qc(u: sqlite3.Row) -> bool:
+        # Quality control is always a person with the QC reviewer role (never an administrator
+        # by role alone), and never the operator who separated the same batch (see qc_job).
+        return "reviewer" in roles_of(u)
+
+    def need_qc(request: Request) -> sqlite3.Row:
+        u = need(request)
+        if not can_qc(u):
+            raise Redirect("/qc?role=1")
+        return u
 
     def need_separator(request: Request) -> sqlite3.Row:
         u = need(request)
@@ -425,7 +447,9 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
 
     @app.get("/review/{job}/page/{n}.jpg")
     def review_thumb(request: Request, job: str, n: int, size: str = "s"):  # noqa: ANN202
-        need_separator(request)
+        u = need(request)
+        if not (can_separate(u) or can_qc(u)):
+            return Response(status_code=403)
         d = job_dir_or_none(job)
         p = d / "thumbs" / f"p{n:04d}{'-l' if size == 'l' else ''}.jpg" if d else None
         if p is None or not p.is_file():
@@ -552,6 +576,75 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
 
     def can_reprocess(u: sqlite3.Row) -> bool:
         return bool({"admin", "operator"} & set(roles_of(u)))
+
+    # -- quality control (optional per profile; see ccocr/qc.py) ------------------------
+    @app.get("/qc", response_class=HTMLResponse)
+    def qc_list(request: Request):  # noqa: ANN202
+        u = need(request)
+        jobs_ = [j for j in review_jobs() if j["state"] in ("qc", "qc-submitted")]
+        ctx = {"jobs": jobs_, "can_qc": can_qc(u), "login": u["login"]}
+        if request.query_params.get("role"):
+            ctx["role_note"] = True
+        return render(request, "qc_list.html", ctx)
+
+    def qc_job_or_redirect(request: Request, u: sqlite3.Row, job: str) -> tuple[Path, dict[str, Any]]:
+        d = job_dir_or_none(job)
+        state, plan = job_state(d) if d is not None else ("gone", {})
+        if state != "qc":
+            flash(request, "That batch is no longer waiting for quality control.", "warn")
+            raise Redirect("/qc")
+        if (plan.get("separation") or {}).get("by") == u["login"]:
+            flash(request, "You separated this batch, so another QC reviewer must check it.", "bad")
+            raise Redirect("/qc")
+        return d, plan
+
+    @app.get("/qc/{job}", response_class=HTMLResponse)
+    def qc_job(request: Request, job: str):  # noqa: ANN202
+        u = need_qc(request)
+        _d, plan = qc_job_or_redirect(request, u, job)
+        return render(request, "qc.html", {"job": job, "plan": plan, "q": plan["qc"], "login": u["login"],
+                                           "selection": qc.selection_text(plan["qc"])})
+
+    @app.post("/qc/{job}")
+    async def qc_submit(request: Request, job: str):  # noqa: ANN202
+        u = need_qc(request)
+        form = await form_data(request)
+        d, plan = qc_job_or_redirect(request, u, job)
+        q = plan["qc"]
+        results: dict[str, dict[str, str]] = {}
+        for i in range(len(q["documents"])):
+            r = str(form.get(f"result_{i}", ""))
+            if r in ("pass", "fail"):
+                results[str(i)] = {"result": r, "reason": str(form.get(f"reason_{i}", "")).strip()[:300]}
+        login, role = actor(u)
+        decision = {"by": login, "role": role, "at": now_iso(), **signed_in(request, u), "results": results,
+                    "route": str(form.get("route", "")), "note": str(form.get("note", "")).strip()[:500]}
+        try:
+            qc.validate_decision(q, decision)
+        except ValueError as e:
+            flash(request, str(e)[:1].upper() + str(e)[1:] + ".", "bad")
+            return RedirectResponse(f"/qc/{quote(job)}", 303)
+        target = d / qc.DECISION
+        if target.exists() or (d / qc.TAKEN).exists():
+            flash(request, "Someone else has already checked this batch.", "warn")
+            return RedirectResponse("/qc", 303)
+        tmp = d / (qc.DECISION + ".tmp")
+        tmp.write_text(json.dumps(decision, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, target)
+        result = qc.outcome(q, decision)
+        fails = [f"document {int(k) + 1}: {r['reason']}" for k, r in results.items() if r["result"] == "fail"]
+        store.audit(login, role, {"release": "Pass quality control", "escalate": "Fail QC sample",
+                                  "separation": "QC: back to separation", "rescan": "QC: reject for rescan"}[result],
+                    f"batch {plan.get('batch_name')} (job {job})",
+                    new={"checked": sorted(int(k) + 1 for k in results), "mode": q["mode"]},
+                    reason="; ".join(fails) or decision["note"])
+        flash(request, {
+            "release": f"{plan.get('batch_name')} passed quality control. The documents are written and timestamped on the next poll.",
+            "escalate": f"{plan.get('batch_name')}: the sample failed. The whole batch moves to full review on the next poll.",
+            "separation": f"{plan.get('batch_name')} goes back to the separation screen on the next poll.",
+            "rescan": f"{plan.get('batch_name')} is rejected for rescanning. It moves to the error folder on the next poll.",
+        }[result])
+        return RedirectResponse("/qc", 303)
 
     @app.get("/jobs", response_class=HTMLResponse)
     def jobs(request: Request):  # noqa: ANN202
@@ -735,6 +828,10 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             reason = str(form.get("reason", "")).strip()
             if "split.auto_accept" in changed and changed["split.auto_accept"][1] and not reason:
                 raise forms.FormError("Turning on automatic acceptance needs a reason.")
+            strength = {"off": 0, "sample": 1, "full": 2}
+            if "qc.mode" in changed and not reason and \
+                    strength.get(changed["qc.mode"][1], 0) < strength.get(changed["qc.mode"][0] or "off", 0):
+                raise forms.FormError("Turning quality control off or down to a sample needs a reason.")
             if not changed:
                 flash(request, "No changes.")
                 return RedirectResponse(f"/profiles/{quote(name)}?tab={sid}", 303)
