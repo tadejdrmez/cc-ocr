@@ -15,7 +15,8 @@ Folders under ``root``::
 
     processing/   batches being processed (moved here atomically)
     archive/      original batches, unchanged, kept for traceability
-    review/       batches waiting for operator separation, one folder per job (see review.py)
+    review/       batches waiting for operator separation or quality control, one folder per job
+                  (see review.py and qc.py)
     error/        batches that failed or were rejected, with an .error.txt next to them
     .ccocr/       state database (SHA-256 of every processed batch)
 """
@@ -36,7 +37,7 @@ from typing import Any, Callable
 import yaml
 
 from .ingest import SUPPORTED, sha256_file
-from . import review
+from . import qc, review
 from . import revlog
 from .pipeline import process_batch
 from .profile import Profile, load_profile
@@ -283,7 +284,9 @@ class Watcher:
                                  f"{folder.name or folder.inbox}", file=shown, sha256=digest,
                                  bytes=work.stat().st_size, folder=folder.name or str(folder.inbox), job=job_id)]
         split = folder.profile["split"]
-        if split.get("proposals") and not split.get("auto_accept", False):
+        needs_operator = bool(split.get("proposals")) and not split.get("auto_accept", False)
+        qc_on = qc.enabled(folder.profile.raw)
+        if needs_operator or qc_on:
             # Split proposals must be confirmed by an operator (spec 3.2): the batch is analysed
             # once and waits in review/<job>/ for the separation screen. Nothing is written to
             # the output folder until the operator releases it.
@@ -298,7 +301,7 @@ class Watcher:
                 view = review.hold(job_dir, folder.profile, job_id=job_id, batch_name=path.name, sha256=digest,
                                    out_dir=folder.out / rel, reports_dir=folder.out / "_reports",
                                    folder=folder.name or str(folder.inbox), rel=rel.as_posix(), log=self.log,
-                                   events=received, actor=svc)
+                                   events=received, actor=svc, direct_qc=not needs_operator)
             except Exception as e:  # noqa: BLE001
                 dest = self._move(held, root / "error", path.name)
                 dest.with_name(dest.name + ".error.txt").write_text(
@@ -306,6 +309,11 @@ class Watcher:
                 review.remove(job_dir)
                 self._record(digest, shown, job_id, "error")
                 self.log(f"job {job_id} moved to error/: {e}")
+                return
+            if not needs_operator:
+                self._record(digest, shown, job_id, "waiting-qc")
+                self.log(f"job {job_id} waits for quality control: {qc.selection_text(view['qc'])} "
+                         f"(profile {folder.profile.name})")
                 return
             self._record(digest, shown, job_id, "waiting-separation")
             self.log(f"job {job_id} waits for operator separation: {len(view['pages'])} page(s), "
@@ -361,27 +369,102 @@ class Watcher:
                 self._record(plan["sha256"], shown, job_id, "rejected")
                 self.log(f"job {job_id} rejected by {by}")
                 continue
-            self.log(f"job {job_id}: separation confirmed by {by}, writing documents")
-            try:
-                report = review.release(job_dir, decision, log=self.log)
-            except Exception as e:  # noqa: BLE001
-                dest = self._move(batch, root / "error", name)
-                dest.with_name(dest.name + ".error.txt").write_text(
-                    f"Job {job_id} failed after the separation was confirmed by {by}.\n"
-                    f"Operator decision: {json.dumps(decision, ensure_ascii=False)}\n\n{traceback.format_exc()}",
-                    encoding="utf-8")
-                review.remove(job_dir)
-                self._record(plan["sha256"], shown, job_id, "error")
-                self.log(f"job {job_id} moved to error/: {e}")
+            if qc.enabled(plan["profile"]["raw"]):
+                # Quality control is on: nothing is written until a QC reviewer passes the batch.
+                try:
+                    plan = review.to_qc(job_dir, decision)
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"job {job_id}: separation by {by} could not be queued for QC: {e}")
+                    continue
+                self._record(plan["sha256"], shown, job_id, "waiting-qc")
+                self.log(f"job {job_id}: separation confirmed by {by}; waits for quality control: "
+                         f"{qc.selection_text(plan['qc'])}")
                 continue
-            self._move(batch, root / "archive" / datetime.now().strftime("%Y-%m-%d") / (plan.get("rel") or ""), name)
+            self.log(f"job {job_id}: separation confirmed by {by}, writing documents")
+            self._write(job_dir, plan, decision, None, f"after the separation was confirmed by {by}",
+                        {"Operator decision": decision})
+        return done
+
+    def _write(self, job_dir: Path, plan: dict[str, Any], decision: dict[str, Any] | None,
+               qc_decision: dict[str, Any] | None, when: str, context: dict[str, Any]) -> None:
+        """Write the documents of a held batch, archive the batch, drop its review folder."""
+        root = self.config.root
+        job_id, name = plan["job_id"], plan["batch_name"]
+        shown = f"{plan['rel']}/{name}" if plan.get("rel") not in (None, "", ".") else name
+        batch = job_dir / plan["batch_file"]
+        try:
+            report = review.release(job_dir, decision, qc_decision=qc_decision, log=self.log)
+        except Exception as e:  # noqa: BLE001
+            dest = self._move(batch, root / "error", name)
+            dest.with_name(dest.name + ".error.txt").write_text(
+                f"Job {job_id} failed {when}.\n"
+                + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in context.items())
+                + f"\n{traceback.format_exc()}", encoding="utf-8")
             review.remove(job_dir)
-            self._record(plan["sha256"], shown, job_id, "done")
-            self.log(f"job {job_id} done: {len(report['documents'])} document(s) -> {plan['out_dir']}")
+            self._record(plan["sha256"], shown, job_id, "error")
+            self.log(f"job {job_id} moved to error/: {e}")
+            return
+        self._move(batch, root / "archive" / datetime.now().strftime("%Y-%m-%d") / (plan.get("rel") or ""), name)
+        review.remove(job_dir)
+        self._record(plan["sha256"], shown, job_id, "done")
+        self.log(f"job {job_id} done: {len(report['documents'])} document(s) -> {plan['out_dir']}")
+
+    def release_qc(self) -> int:
+        """Apply quality-control decisions written by the console (see qc.py)."""
+        root = self.config.root
+        done = 0
+        for job_dir in review.qc_pending(root / "review"):
+            taken = job_dir / qc.TAKEN
+            try:
+                os.replace(job_dir / qc.DECISION, taken)
+                decision = review.read_json(taken)
+                plan = review.read_json(job_dir / review.PLAN)
+                q = plan["qc"]
+                qc.validate_decision(q, decision)
+            except (OSError, ValueError, KeyError) as e:
+                self.log(f"QC {job_dir.name}: decision not applied: {e}")
+                taken.unlink(missing_ok=True)
+                continue
+            done += 1
+            job_id, name, by = plan["job_id"], plan["batch_name"], str(decision.get("by") or "reviewer")
+            shown = f"{plan['rel']}/{name}" if plan.get("rel") not in (None, "", ".") else name
+            result = qc.outcome(q, decision)
+            if result == "escalate":
+                plan = review.qc_escalate(job_dir, decision)
+                self._record(plan["sha256"], shown, job_id, "waiting-qc")
+                self.log(f"job {job_id}: QC sample failed ({by}); whole batch goes to full review")
+            elif result == "separation":
+                review.qc_back_to_separation(job_dir, decision)
+                self._record(plan["sha256"], shown, job_id, "waiting-separation")
+                self.log(f"job {job_id}: QC by {by} sent the batch back to separation")
+            elif result == "rescan":
+                events = [*(plan.get("events") or []), *qc.returned_events(q, decision, "rescan")]
+                reasons = [f"document {int(k) + 1}: {r.get('reason', '')}"
+                           for k, r in sorted((decision.get("results") or {}).items(), key=lambda kv: int(kv[0]))
+                           if r.get("result") == "fail"]
+                # The rejected batch produces no document, so its QC record is kept as a report.
+                reports = Path(plan["reports_dir"])
+                reports.mkdir(parents=True, exist_ok=True)
+                (reports / f"{Path(name).stem}.{job_id}.qc-rejected.json").write_text(json.dumps(
+                    {"job_id": job_id, "batch": {"file": name, "sha256": plan["sha256"]}, "result": "rejected for rescan",
+                     "qc": {**q, "decision": decision}, "revision_log": events}, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+                dest = self._move(job_dir / plan["batch_file"], root / "error", name)
+                dest.with_name(dest.name + ".error.txt").write_text(
+                    f"Job {job_id} was rejected in quality control by {by} at {decision.get('at', '')}: rescan it.\n"
+                    + "".join(f"Reason: {r}\n" for r in reasons)
+                    + (f"Note: {decision.get('note')}\n" if decision.get("note") else ""), encoding="utf-8")
+                review.remove(job_dir)
+                self._record(plan["sha256"], shown, job_id, "rejected-qc")
+                self.log(f"job {job_id} rejected in QC by {by}: moved to error/ for rescanning")
+            else:
+                self.log(f"job {job_id}: quality control passed ({by}), writing documents")
+                self._write(job_dir, plan, plan.get("separation"), decision, f"after quality control was passed by {by}",
+                            {"QC decision": decision})
         return done
 
     def poll_once(self) -> int:
-        handled = self.release_reviewed()
+        handled = self.release_reviewed() + self.release_qc()
         for folder in self.config.folders:
             if folder.paused:
                 continue

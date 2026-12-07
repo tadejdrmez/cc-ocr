@@ -7,7 +7,8 @@
 <td>{% if r.published %}<span class="pill ok">v{{ r.published }}</span>{% else %}<span class="pill n">{{ _("never") }}</span>{% endif %}</td>
 <td>{% if r.draft %}<span class="pill acc">v{{ r.draft }}</span>{% endif %}</td>
 <td class="mono small">{{ r.data.ocr.latin|join('+') }} / {{ r.data.ocr.cyrillic|join('+') }}</td>
-<td>{% if r.data.split.auto_accept %}<span class="pill warn">{{ _("auto-accept") }}</span>{% else %}<span class="pill n">{{ _("operator confirms") }}</span>{% endif %}</td>
+<td>{% if r.data.split.auto_accept %}<span class="pill warn">{{ _("auto-accept") }}</span>{% else %}<span class="pill n">{{ _("operator confirms") }}</span>{% endif %}
+{% if r.data.qc and r.data.qc.mode in ("sample", "full") %} <span class="pill acc">{{ _("QC") }} {{ _("full") if r.data.qc.mode == "full" else r.data.qc.sample_percent ~ " %" }}</span>{% endif %}</td>
 <td class="small">{{ r.used|join(', ') or '–' }}</td></tr>
 {% else %}<tr><td colspan="6" class="muted">{{ _("No profiles yet.") }}</td></tr>{% endfor %}</table></div></div>
 <div class="row">
