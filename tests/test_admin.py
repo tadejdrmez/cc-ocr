@@ -214,10 +214,21 @@ def test_operator_confirms_changed_split(client):
     assert c.get(f"/review/{d.name}/page/9.jpg").status_code == 404
     assert c.get("/review/..%2F..%2Fetc/page/1.jpg").status_code in (303, 404)
     layout = {"documents": [{"pages": [0, 1, 2], "doctype": "contract", "classification": "4.2.1"}], "rotate": {"1": 90}}
-    r = c.post(f"/review/{d.name}/confirm", data={"csrf": c.token, "layout": json.dumps(layout), "note": "one contract"},
+    assert 'name="scanned_by"' in r.text and 'name="ocr_by"' in r.text and 'value="Ana"' in r.text
+    form = {"csrf": c.token, "layout": json.dumps(layout), "note": "one contract"}
+    # a scan date without who scanned is refused, and nothing is released
+    r = c.post(f"/review/{d.name}/confirm", data={**form, "scanned_at": "2026-12-07T09:30"}, follow_redirects=True)
+    assert "who scanned" in r.text and not (d / "decision.json").exists()
+    r = c.post(f"/review/{d.name}/confirm", data={**form, "scanned_by": " Maja  Kos ", "scanned_at": "2026-12-07T09:30",
+                                                   "scanner": "Fujitsu fi-7160", "ocr_by": "Ana", "ocr_at": "2026-12-07"},
                follow_redirects=True)
     assert "1 document(s) released" in r.text
     dec = json.loads((d / "decision.json").read_text())
+    cap = dec["capture"]
+    assert cap["scanned_by"] == "Maja Kos" and cap["scanner"] == "Fujitsu fi-7160" and cap["ocr_by"] == "Ana"
+    assert cap["scanned_at"].startswith("2026-12-07T09:30:00") and cap["ocr_at"].startswith("2026-12-07T00:00:00")
+    # entered names and scanners are offered next time
+    assert c.app.state.store.get("capture_recent") == {"people": ["Maja Kos", "Ana"], "scanners": ["Fujitsu fi-7160"]}
     assert dec["by"] == "ana" and dec["removed"] == [3] and dec["rotate"] == {"1": 90}
     # who was signed in goes into the revision log; the session joins it to the audit "Sign in"
     assert dec["name"] == "Ana" and dec["auth"] == "local" and dec["signed_in_at"] and dec["session"]

@@ -211,6 +211,7 @@ def process_batch(
     decision: dict[str, Any] | None = None,
     events: list[dict[str, Any]] | None = None,
     actor: dict[str, str] | None = None,
+    capture: dict[str, Any] | None = None,
     log: Log = lambda m: None,
 ) -> dict[str, Any]:
     """Process one batch. ``results`` (from :func:`analyse_batch`) skips the analysis;
@@ -218,7 +219,11 @@ def process_batch(
 
     ``events`` are revision-log entries recorded before this call (batch received, analysis
     and operator steps of a held batch); ``actor`` is the CC OCR service running the job.
-    Each document's metadata XML carries the whole log (see ``revlog.py``)."""
+    Each document's metadata XML carries the whole log (see ``revlog.py``).
+
+    ``capture`` holds who scanned the batch (and when, on which scanner) and who did the
+    OCR (and when), as entered by a person; the operator's decision may carry it too
+    (``decision["capture"]``). See :func:`revlog.clean_capture`."""
     started = datetime.now(timezone.utc).astimezone()
     job_id = job_id or started.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -250,6 +255,13 @@ def process_batch(
             f"split accepted automatically as allowed by profile {profile.name}"
             + (f" v{pv}" if pv else "") + "; no operator confirmed this batch",
             profile=profile.name, profileVersion=pv, profilePublishedBy=profile.raw.get("config_published_by")))
+    if capture is None and decision is not None:
+        capture = decision.get("capture")
+    capture = revlog.clean_capture(capture) if capture else {}
+    if capture and not any(e["action"] in (revlog.SCANNED, revlog.OCR_DONE) for e in events):
+        declared_by = str((decision or {}).get("by") or confirmed_by or svc.get("hostUser") or svc.get("id") or "")
+        scanned, ocr = revlog.capture_events(capture, declared_by=declared_by)
+        events = scanned + events + ocr
     log(f"[{job_id}] {len(plan.documents)} document(s) from {len(plan.proposals)} split proposal(s)")
 
     versions = {
@@ -504,7 +516,7 @@ def process_batch(
 
     report = {
         "job_id": job_id,
-        "batch": {"file": batch_name, "sha256": batch_sha, "pages": len(results)},
+        "batch": {"file": batch_name, "sha256": batch_sha, "pages": len(results), **({"capture": capture} if capture else {})},
         "profile": profile.name,
         "profile_version": profile.raw.get("config_version"),  # set when the admin console published it
         "profile_published_by": profile.raw.get("config_published_by"),

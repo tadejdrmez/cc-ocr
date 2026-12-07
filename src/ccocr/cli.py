@@ -22,9 +22,15 @@ def cmd_process(a: argparse.Namespace) -> int:
     profile = load_profile(a.profile)
     if a.tsa_dir:
         profile.raw["timestamp"]["openssl_dir"] = a.tsa_dir
+    try:
+        capture = revlog.clean_capture({k: getattr(a, k) for k in revlog.CAPTURE_KEYS})
+    except ValueError as e:
+        _log(f"error: {e}")
+        return 2
     rc = 0
     for f in a.files:
-        report = process_batch(Path(f), profile, Path(a.out), workers=a.workers, log=_log, actor=revlog.cli_service())
+        report = process_batch(Path(f), profile, Path(a.out), workers=a.workers, log=_log, actor=revlog.cli_service(),
+                               capture=capture or None)
         review = [d for d in report["documents"] if d["review_flags"]]
         _log(f"{Path(f).name}: {len(report['documents'])} document(s), {len(review)} need review; report {report['report_file']}")
         if report["warnings"]:
@@ -184,6 +190,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", required=True, help="output folder")
     s.add_argument("--workers", type=int)
     s.add_argument("--tsa-dir", help="test TSA directory (openssl-local mode)")
+    s.add_argument("--scanned-by", dest="scanned_by", help="who scanned the batch (revision log)")
+    s.add_argument("--scan-date", dest="scanned_at", help="when it was scanned, YYYY-MM-DD[ HH:MM]")
+    s.add_argument("--scanner", help="scanner make and model")
+    s.add_argument("--ocr-by", dest="ocr_by", help="who did the OCR (revision log)")
+    s.add_argument("--ocr-date", dest="ocr_at", help="when the OCR was done, YYYY-MM-DD[ HH:MM]")
     s.set_defaults(fn=cmd_process)
 
     s = sub.add_parser("watch", help="watch hot folders")
