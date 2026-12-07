@@ -67,7 +67,9 @@ class SidecarInput:
 
 def build_sidecar(s: SidecarInput) -> bytes:
     q = lambda t: f"{{{MD_NS}}}{t}"  # noqa: E731
-    root = etree.Element(q("document"), nsmap={"ccocr": MD_NS}, schemaVersion="1.1" if s.revision_log else "1.0")
+    log = s.revision_log or []
+    version = "1.2" if any((e.get("actor") or {}).get("type") == "person" for e in log) else "1.1" if log else "1.0"
+    root = etree.Element(q("document"), nsmap={"ccocr": MD_NS}, schemaVersion=version)
     f_el = etree.SubElement(root, q("file"), name=s.pdf_name, pages=str(s.page_count))
     if s.pdf_sha256:
         f_el.set("sha256", s.pdf_sha256)

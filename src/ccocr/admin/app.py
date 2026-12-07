@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import __version__
+from .. import __version__, revlog
 from ..naming import NamingError, build_name
 from ..profile import ProfileError
 from ..rules import PageContext, RuleError, compile_rule
@@ -405,10 +405,22 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
             return RedirectResponse("/review", 303)
         known = {c for c, _ in doctype_options()}
         extra = [(c, c) for c in plan.get("document_types") or [] if c not in known]
+        recent = store.get("capture_recent") or {}
         return render(request, "review.html", {
             "job": job, "plan": plan, "doctypes": doctype_options() + extra,
             "classifications": store.get("classifications"), "login": u["login"],
+            "me": u["name"] or u["login"], "today": datetime.now().strftime("%Y-%m-%d"),
+            "recent_people": recent.get("people") or [], "recent_scanners": recent.get("scanners") or [],
         })
+
+    def remember_capture(capture: dict[str, str]) -> None:
+        """Keep the last names and scanners entered, offered as suggestions next time."""
+        recent = store.get("capture_recent") or {}
+        for key, values in (("people", [capture.get("scanned_by"), capture.get("ocr_by")]),
+                            ("scanners", [capture.get("scanner")])):
+            lst = [v for v in values if v] + list(recent.get(key) or [])
+            recent[key] = list(dict.fromkeys(lst))[:30]
+        store.put("capture_recent", recent)
 
     @app.get("/review/{job}/page/{n}.jpg")
     def review_thumb(request: Request, job: str, n: int, size: str = "s"):  # noqa: ANN202
@@ -457,19 +469,27 @@ def create_app(data_dir: Path, seed_config: Path | None = None) -> FastAPI:
         except (ValueError, TypeError, AttributeError) as e:
             flash(request, f"The layout could not be read: {e}", "bad")
             return RedirectResponse(f"/review/{quote(job)}", 303)
+        try:
+            capture = revlog.clean_capture({k: form.get(k, "") for k in revlog.CAPTURE_KEYS})
+        except ValueError as e:
+            flash(request, f"Scan and OCR details: {e}.", "bad")
+            return RedirectResponse(f"/review/{quote(job)}", 303)
         removed = sorted(set(range(n)) - seen)
         login, role = actor(u)
         decision = {"action": "confirm", "by": login, "role": role, "at": now_iso(), **signed_in(request, u),
                     "documents": docs,
                     "rotate": rotate, "removed": removed, "note": str(form.get("note", ""))[:500],
-                    "proposed_documents": len(plan.get("documents") or [])}
+                    "proposed_documents": len(plan.get("documents") or []), "capture": capture}
         if not _write_decision(d, decision):
             flash(request, "Someone else has already released this batch.", "warn")
             return RedirectResponse("/review", 303)
         store.audit(login, role, "Confirm separation", f"batch {plan.get('batch_name')} (job {job})",
                     old={"documents": [x["pages"] for x in plan.get("documents") or []]},
-                    new={"documents": [x["pages"] for x in docs], "removed": removed, "rotate": rotate},
+                    new={"documents": [x["pages"] for x in docs], "removed": removed, "rotate": rotate,
+                         **({"capture": capture} if capture else {})},
                     reason=decision["note"])
+        if capture:
+            remember_capture(capture)
         flash(request, f"{plan.get('batch_name')}: {len(docs)} document(s) released. The watcher writes them on its next poll.")
         return RedirectResponse("/review", 303)
 

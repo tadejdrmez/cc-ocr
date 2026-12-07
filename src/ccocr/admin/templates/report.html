@@ -20,7 +20,7 @@
   <tr><th>#</th><th>{{ _("Time") }}</th><th>{{ _("Step") }}</th><th>{{ _("By") }}</th><th>{{ _("Detail") }}</th></tr>
   {% for e in d.revision_log %}<tr>
     <td>{{ loop.index }}</td><td class="mono">{{ e.at }}</td><td>{{ e.action }}</td>
-    <td>{% if e.actor.type == "user" %}<b>{{ e.actor.id }}</b>{% if e.actor.name %} ({{ e.actor.name }}){% endif %}<div class="muted">{{ e.actor.role }} · {{ e.actor.auth }}{% if e.actor.signedInAt %} · {{ _("signed in") }} {{ e.actor.signedInAt }}{% endif %}</div>{% else %}<span class="muted">{{ e.actor.id }}</span>{% endif %}</td>
+    <td>{% if e.actor.type == "user" %}<b>{{ e.actor.id }}</b>{% if e.actor.name %} ({{ e.actor.name }}){% endif %}<div class="muted">{{ e.actor.role }} · {{ e.actor.auth }}{% if e.actor.signedInAt %} · {{ _("signed in") }} {{ e.actor.signedInAt }}{% endif %}</div>{% elif e.actor.type == "person" %}<b>{{ e.actor.name or e.actor.id }}</b><div class="muted">{{ _("entered by") }} {{ e.actor.declaredBy or "?" }}</div>{% else %}<span class="muted">{{ e.actor.id }}</span>{% endif %}</td>
     <td>{{ e.detail }}{% if e.params %}<div class="muted mono">{% for k, v in e.params.items() %}{{ k }}={{ v }} {% endfor %}</div>{% endif %}</td>
   </tr>{% endfor %}
 </table></div></div>

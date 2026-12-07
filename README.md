@@ -37,19 +37,35 @@ Downstream systems can read the embedded XML with any PDF library, or with
 
 ### Revision log (who and what produced the document)
 
-Each document's metadata XML (schema 1.1) ends with a `<revisionLog>`: every
+Each document's metadata XML (schema 1.1, 1.2 when people are named, see
+below) ends with a `<revisionLog>`: every
 processing step in order, with its time and who did it. It is written before
 the timestamp, so the PAdES document timestamp (or, in sidecar mode, the
 manifest timestamp) covers it; changing one character of the log breaks the
-timestamp. Steps: `received`, `analysed` (optimise, codes, OCR, with engine
+timestamp. Steps: `scanned`, `received`, `analysed` (optimise, codes, OCR, with engine
 versions), `split-proposed`, `held-for-separation`, `separation-confirmed`
-or `split-auto-accepted`, `pages-reread`, `document-assembled`,
+or `split-auto-accepted`, `pages-reread`, `ocr-performed`, `document-assembled`,
 `metadata-embedded`, `timestamp-requested`.
 
 - **Signed-in user.** When an operator confirms the separation in the console,
   the log names the person: login, display name, role, sign-in method
   (`local`; `ldap` in version 2), sign-in time and a session reference. The
   same session reference is in the console audit log entry "Sign in".
+- **Who scanned and who did the OCR.** On the separation screen the operator
+  enters, next to the release button, who scanned the batch, the scan date
+  and the scanner (make and model), and who did the OCR and when ("OCR by" is
+  filled in with the operator's name and today's date). They go into the log as
+  `scanned` (first entry, at the scan date, with `scanner` and `scanDate`) and
+  `ocr-performed` (at the OCR date), each with actor type `person` and
+  `declaredBy` = the signed-in login that entered the name, so the log shows a
+  declaration rather than a sign-in (schema 1.2). The job report keeps them
+  under `batch.capture`, the console audit entry "Confirm separation" records
+  them, and names and scanners already entered are offered as suggestions.
+  Every field is optional; a scan date or scanner needs the person who
+  scanned. For the command line: `ccocr process --scanned-by "Maja Kos"
+  --scan-date "2026-12-07 09:30" --scanner "Fujitsu fi-7160" --ocr-by "Ana
+  Novak" --ocr-date 2026-12-07 ...`. Batches accepted automatically from a
+  watched folder have no screen to enter them on.
 - **No operator.** Batches from a watched folder whose profile accepts splits
   automatically have no signed-in user. The log then names the CC OCR service
   (`cc-ocr-watcher`, or `cc-ocr-cli` with the OS account) and says that no

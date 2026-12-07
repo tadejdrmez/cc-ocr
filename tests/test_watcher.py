@@ -250,6 +250,8 @@ def test_separation_screen_round_trip(tmp_path):
         "documents": [{"pages": [0, 1, 2], "doctype": "INVOICE", "classification": "1.1"},
                       {"pages": [5, 6], "doctype": "CONTRACT", "classification": "4.2.1"}],
         "rotate": {"6": 180},
+        "capture": {"scanned_by": "Maja Kos", "scanned_at": "2026-11-25T08:40:00+01:00", "scanner": "Fujitsu fi-7160",
+                    "ocr_by": "Ana Novak", "ocr_at": "2026-11-25T10:00:00+01:00"},
     })
     w.poll_once()
     assert not job.exists()
@@ -271,15 +273,22 @@ def test_separation_screen_round_trip(tmp_path):
 
     doc = report["documents"][0]
     acts = [e["action"] for e in doc["revision_log"]]
-    assert acts == ["received", "analysed", "split-proposed", "held-for-separation", "separation-confirmed",
-                    "pages-reread", "document-assembled", "metadata-embedded"]  # this profile has no timestamp
+    assert acts == ["scanned", "received", "analysed", "split-proposed", "held-for-separation", "separation-confirmed",
+                    "pages-reread", "ocr-performed", "document-assembled", "metadata-embedded"]  # no timestamp here
     assert doc["operators"] == ["ana"]
-    assert doc["revision_log"][0]["actor"] == {"type": "service", "id": "cc-ocr-watcher"}
+    assert doc["revision_log"][1]["actor"] == {"type": "service", "id": "cc-ocr-watcher"}
+    scanned, ocr_done = doc["revision_log"][0], doc["revision_log"][7]
+    assert scanned["actor"] == {"type": "person", "id": "Maja Kos", "name": "Maja Kos", "declaredBy": "ana"}
+    assert scanned["at"] == "2026-11-25T08:40:00+01:00" and scanned["params"]["scanner"] == "Fujitsu fi-7160"
+    assert ocr_done["actor"]["name"] == "Ana Novak" and ocr_done["at"] == "2026-11-25T10:00:00+01:00"
+    assert report["batch"]["capture"]["scanned_by"] == "Maja Kos"
     with pikepdf.open(pdfs[0]) as pdf:
         xml = next(iter(pdf.attachments.values())).get_file().read_bytes()
     root = etree.fromstring(xml)
     schema("cc-ocr-metadata-1.xsd").assertValid(root)
-    assert root.get("schemaVersion") == "1.1"
+    assert root.get("schemaVersion") == "1.2"  # 1.2: named persons (who scanned, who did the OCR)
+    scan_ev = root.xpath("m:revisionLog/m:event[@action='scanned']/m:actor", namespaces={"m": MD_NS})[0]
+    assert (scan_ev.get("type"), scan_ev.get("name"), scan_ev.get("declaredBy")) == ("person", "Maja Kos", "ana")
     ns = {"m": MD_NS}
     ev = root.xpath("m:revisionLog/m:event[@action='separation-confirmed']", namespaces=ns)[0]
     who = ev.find("m:actor", ns)

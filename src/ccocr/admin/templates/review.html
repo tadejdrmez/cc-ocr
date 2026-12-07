@@ -18,6 +18,14 @@
       <div class="hd">{{ _("Release") }}</div>
       <div class="bd col"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="layout" id="layout">
         <div id="changes" class="small"></div>
+        <fieldset class="capture"><legend>{{ _("Scan and OCR (goes into each document's revision log)") }}</legend>
+          <div class="f"><label for="scanned_by">{{ _("Scanned by") }}</label><input id="scanned_by" name="scanned_by" maxlength="120" list="people-list" autocomplete="off" placeholder="{{ _('name and surname') }}"></div>
+          <div class="f"><label for="scanned_at">{{ _("Scan date") }}</label><input id="scanned_at" name="scanned_at" type="datetime-local" max="{{ today }}T23:59"></div>
+          <div class="f"><label for="scanner">{{ _("Scanner") }}</label><input id="scanner" name="scanner" maxlength="120" list="scanner-list" autocomplete="off" placeholder="{{ _('make and model, e.g. Fujitsu fi-7160') }}"></div>
+          <div class="f"><label for="ocr_by">{{ _("OCR by") }}</label><input id="ocr_by" name="ocr_by" maxlength="120" list="people-list" autocomplete="off" value="{{ me }}"></div>
+          <div class="f"><label for="ocr_at">{{ _("OCR date") }}</label><input id="ocr_at" name="ocr_at" type="date" value="{{ today }}" max="{{ today }}"></div>
+          <div class="muted small">{{ _("Names are recorded as entered by") }} {{ login }}{{ _(", not as signed-in users. Leave a field empty if it is not known.") }}</div>
+        </fieldset>
         <div class="f"><label for="note">{{ _("Note (optional, goes into the audit log)") }}</label><input id="note" name="note" maxlength="500"></div>
         <button class="btn pri">{{ _("Confirm split and release") }}</button>
         <div class="muted small">{{ _("Confirmed as") }} {{ login }}. {{ _("The documents are written and timestamped on the watcher's next poll.") }}</div></div>
@@ -30,6 +38,8 @@
     </form>
   </div>
 </div>
+<datalist id="people-list">{% for v in recent_people %}<option value="{{ v }}">{% endfor %}</datalist>
+<datalist id="scanner-list">{% for v in recent_scanners %}<option value="{{ v }}">{% endfor %}</datalist>
 <datalist id="cls-list">{% for c in classifications %}<option value="{{ c.code }}">{{ c.label }}</option>{% endfor %}</datalist>
 <script type="application/json" id="plan-data">{{ {"pages": plan.pages, "proposals": plan.proposals, "documents": plan.documents, "doctypes": doctypes}|tojson }}</script>
 {% endblock %}
