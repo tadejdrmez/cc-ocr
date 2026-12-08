@@ -10,10 +10,7 @@ Any key left out takes the default below (`src/ccocr/profile.py`).
 
 *Console → Profiles*
 
-Screenshots come from a demo installation of CC OCR 0.2.0 with PR #5 and #6.
-
-Settings marked **PR #5** (Latin/Cyrillic search) and **PR #6** (B&W, colour
-if signed or stamped) come from pull requests that are not merged yet.
+Screenshots come from a demo installation of CC OCR 0.2.0.
 
 ## Settings reference
 
@@ -43,8 +40,8 @@ if signed or stamped) come from pull requests that are not merged yet.
 | `dpi` | 300 | 150–600 | 300: OCR working resolution. |
 | `min_dpi` | 200 | 72–600 | 200: lower pages are flagged. |
 | `blank_threshold` | 0.004 | 0–0.05 | 0.004 (0.4 % ink). Raise for recycled paper; lower if near-empty pages get dropped. |
-| `pdf_image` | original | original, optimised, mixed (PR #6) | See "Image quality and file size". |
-| `keep_colour_for` (PR #6) | colour-ink, handwriting | either or both | Both; only used with `mixed`. |
+| `pdf_image` | original | original, optimised, mixed | See "Image quality and file size". |
+| `keep_colour_for` | colour-ink, handwriting | either or both | Both; only used with `mixed`. |
 
 ![Profile → Optimiser](img/console-tab-optimiser.png)
 
@@ -58,8 +55,8 @@ if signed or stamped) come from pull requests that are not merged yet.
 | `latin` | slv, hrv, srp_latn, eng | Only languages that occur, main language first (e.g. `[slv, eng]`). |
 | `cyrillic` | srp, srp_latn | Keep both for Serbian. |
 | `default` | slv, eng | Used when a page has too little text to detect the script. |
-| `mixed_scripts` (PR #5) | true | Every set also reads the other script. false for Slovenian-only folders (faster). |
-| `latin_search` (PR #5) | latin | `latin`: invisible Latin twin per Cyrillic word, so "Beograd" finds "Београд". |
+| `mixed_scripts` | true | Every set also reads the other script. false for Slovenian-only folders (faster). |
+| `latin_search` | latin | `latin`: invisible Latin twin per Cyrillic word, so "Beograd" finds "Београд". |
 | `min_confidence` | 60 | Below it the page is re-read with the other sets and flagged. 70 for high-value records. |
 | `output` | auto | auto = PDF/A-3b single file, PDF/A-2b with sidecars. |
 
@@ -161,7 +158,7 @@ are always lossless; the original scan always goes unchanged to `archive/`.
 | `pdf_image` | PDF shows | Use for |
 | --- | --- | --- |
 | `original` | The scan as delivered | Evidential records, stamps, signatures, photos. |
-| `mixed` (PR #6) | Signed/stamped pages: original scan; others: cleaned B&W (G4) | Letters and contracts with one signature page. |
+| `mixed` | Signed/stamped pages: original scan; others: cleaned B&W (G4) | Letters and contracts with one signature page. |
 | `optimised` | Cleaned, straightened B&W (typically 5–10× smaller) | Plain text where colour has no meaning. |
 
 `output.size: compact` stores pages without real colour as grey and pages
@@ -212,6 +209,14 @@ Each output PDF/A-3 carries its conversion documentation and is sealed:
 | Register of converted units, documented method | UVDAG Art. 14 | Job ID, source hash, versioned published profiles |
 | Accountable person | ZVDAGA Art. 31 with confirmed internal rules | Named operator (`auto_accept: false`) |
 | Check of the conversion by a second person | ZVDAGA Art. 9–10, internal rules | `qc.mode: sample` or `full`: named QC reviewer in the revision log, before the timestamp |
+| Reconversion traceable to the earlier one | ZVDAGA Art. 9–10 | **Process again** (Jobs & logs → Errors): reason required; `reprocessed` step in the revision log with who, when, why and `previous_job`; earlier output kept |
+
+A file processed once is refused as a duplicate (same SHA-256). To convert
+it again, for example with new profile settings, an Administrator or Operator
+uses **Process again** in Jobs & logs → Errors; it runs with the folder's
+current profile, and the new documents name the earlier job. The folder
+setting "Same file again → Process again" does the same automatically, with
+the CC OCR service as the actor.
 
 eIDAS does not regulate scanning itself; the workflow, QC and originals come
 from ZVDAGA, UVDAG, P-ETZ and the internal rules, which should name one
