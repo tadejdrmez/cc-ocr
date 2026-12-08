@@ -209,6 +209,14 @@ Each output PDF/A-3 carries its conversion documentation and is sealed:
 | Register of converted units, documented method | UVDAG Art. 14 | Job ID, source hash, versioned published profiles |
 | Accountable person | ZVDAGA Art. 31 with confirmed internal rules | Named operator (`auto_accept: false`) |
 | Check of the conversion by a second person | ZVDAGA Art. 9–10, internal rules | `qc.mode: sample` or `full`: named QC reviewer in the revision log, before the timestamp |
+| Reconversion traceable to the earlier one | ZVDAGA Art. 9–10 | **Process again** (Jobs & logs → Errors): reason required; `reprocessed` step in the revision log with who, when, why and `previous_job`; earlier output kept |
+
+A file processed once is refused as a duplicate (same SHA-256). To convert
+it again, for example with new profile settings, an Administrator or Operator
+uses **Process again** in Jobs & logs → Errors; it runs with the folder's
+current profile, and the new documents name the earlier job. The folder
+setting "Same file again → Process again" does the same automatically, with
+the CC OCR service as the actor.
 
 eIDAS does not regulate scanning itself; the workflow, QC and originals come
 from ZVDAGA, UVDAG, P-ETZ and the internal rules, which should name one
